@@ -7,6 +7,7 @@ pub mod ingest_runs;
 pub mod prices;
 pub mod scans;
 pub mod stats;
+pub mod users;
 pub mod stocks;
 pub mod watchlists;
 pub mod win_rates;

@@ -5,7 +5,7 @@ use shared::{CandlesDto, QualityDto, RiskDto, RiskLevel, SignalDto, StockStatsDt
 
 use crate::api;
 use crate::components::chart::PriceChart;
-use crate::components::ui::{Change, ErrorNote, QualityBadge, SignalBadge, Skeleton, on_data_change};
+use crate::components::ui::{Change, ErrorNote, QualityBadge, SignalBadge, Skeleton, on_data_change, use_dialogs};
 use crate::format;
 
 const RANGES: &[(&str, &str)] = &[("3m", "3B"), ("6m", "6B"), ("1y", "1T"), ("3y", "3T"), ("5y", "5T")];
@@ -334,6 +334,7 @@ fn AddToWatchlist(ticker: String) -> impl IntoView {
     let lists = LocalResource::new(api::watchlists);
     let (message, set_message) = signal(None::<(bool, String)>);
     let ticker = StoredValue::new(ticker);
+    let dialogs = use_dialogs();
     view! {
         <div class="flex flex-col items-end gap-1">
             <select
@@ -345,26 +346,31 @@ fn AddToWatchlist(ticker: String) -> impl IntoView {
                     event_target::<web_sys::HtmlSelectElement>(&ev).set_value("");
                     let t = ticker.get_value();
                     if value == NEW_WATCHLIST {
-                        let Some(name) = window()
-                            .prompt_with_message_and_default("Nama watchlist baru", "Favorit")
-                            .ok()
-                            .flatten()
-                            .map(|n| n.trim().to_string())
-                            .filter(|n| !n.is_empty())
-                        else {
-                            return;
-                        };
-                        spawn_local(async move {
-                            let result = match api::create_watchlist(&name).await {
-                                Ok(w) => api::add_to_watchlist(w.id, &t).await,
-                                Err(e) => Err(e),
-                            };
-                            match result {
-                                Ok(()) => set_message.set(Some((true, format!("Watchlist {name} dibuat, {t} ditambahkan")))),
-                                Err(e) => set_message.set(Some((false, e.message))),
-                            }
-                            lists.refetch();
-                        });
+                        dialogs.prompt(
+                            "Watchlist baru",
+                            format!("{t} langsung dimasukkan ke watchlist ini."),
+                            "Nama watchlist",
+                            "text",
+                            "Favorit",
+                            "Buat",
+                            move |name| {
+                                let (name, t) = (name.trim().to_string(), t.clone());
+                                if name.is_empty() {
+                                    return;
+                                }
+                                spawn_local(async move {
+                                    let result = match api::create_watchlist(&name).await {
+                                        Ok(w) => api::add_to_watchlist(w.id, &t).await,
+                                        Err(e) => Err(e),
+                                    };
+                                    match result {
+                                        Ok(()) => set_message.set(Some((true, format!("Watchlist {name} dibuat, {t} ditambahkan")))),
+                                        Err(e) => set_message.set(Some((false, e.message))),
+                                    }
+                                    lists.refetch();
+                                });
+                            },
+                        );
                         return;
                     }
                     let Ok(id) = value.parse::<i64>() else { return };

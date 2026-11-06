@@ -1,6 +1,8 @@
 //! Backend Scanner Saham: REST API Axum di atas PostgreSQL dan `scanner-core`.
 
 pub mod api;
+pub mod auth;
+pub mod cli;
 pub mod cache;
 pub mod config;
 pub mod db;
@@ -31,6 +33,7 @@ pub struct AppState {
     pub live: LiveHandle,
     pub backtest: api::backtest::BacktestCache,
     pub system: system::SystemMonitor,
+    pub login_limiter: auth::LoginLimiter,
     pub source: Arc<dyn PriceSource>,
     pub config: Arc<Config>,
 }
@@ -40,6 +43,7 @@ impl AppState {
         Self { pool, cache: PriceCache::default(), ingest: IngestHandle::default(), live: LiveHandle::default(),
             backtest: Default::default(),
             system: Default::default(),
+            login_limiter: Default::default(),
             source, config: Arc::new(config) }
     }
 

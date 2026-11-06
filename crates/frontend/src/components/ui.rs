@@ -151,3 +151,140 @@ pub fn QualityBadge(level: Option<shared::QualityLevel>, #[prop(optional)] title
         </span>
     }
 }
+
+/// Isi satu dialog: konfirmasi, atau isian teks/password kalau `input` diisi.
+#[derive(Clone)]
+pub struct DialogSpec {
+    pub title: String,
+    pub message: String,
+    pub confirm: String,
+    /// Tombol konfirmasi merah (mis. menghapus).
+    pub danger: bool,
+    /// (label, `type` input, nilai awal)
+    pub input: Option<(String, &'static str, String)>,
+    /// Dipanggil saat dikonfirmasi; berisi nilai isian kalau ada.
+    pub on_confirm: Callback<Option<String>>,
+}
+
+/// Dialog bertema aplikasi, pengganti `window.confirm`/`prompt`. Disediakan oleh `Shell`.
+#[derive(Clone, Copy)]
+pub struct Dialogs(RwSignal<Option<DialogSpec>>);
+
+impl Dialogs {
+    pub fn confirm(&self, title: impl Into<String>, message: impl Into<String>, confirm: impl Into<String>, danger: bool, f: impl Fn() + Send + Sync + 'static) {
+        self.0.set(Some(DialogSpec {
+            title: title.into(),
+            message: message.into(),
+            confirm: confirm.into(),
+            danger,
+            input: None,
+            on_confirm: Callback::new(move |_| f()),
+        }));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prompt(
+        &self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        label: impl Into<String>,
+        kind: &'static str,
+        initial: impl Into<String>,
+        confirm: impl Into<String>,
+        f: impl Fn(String) + Send + Sync + 'static,
+    ) {
+        self.0.set(Some(DialogSpec {
+            title: title.into(),
+            message: message.into(),
+            confirm: confirm.into(),
+            danger: false,
+            input: Some((label.into(), kind, initial.into())),
+            on_confirm: Callback::new(move |v: Option<String>| f(v.unwrap_or_default())),
+        }));
+    }
+}
+
+pub fn provide_dialogs() -> Dialogs {
+    let d = Dialogs(RwSignal::new(None));
+    provide_context(d);
+    d
+}
+
+pub fn use_dialogs() -> Dialogs {
+    expect_context::<Dialogs>()
+}
+
+/// Tempat dialog ditampilkan; dipasang sekali di `Shell`.
+#[component]
+pub fn DialogHost() -> impl IntoView {
+    let dialogs = use_dialogs();
+    move || {
+        dialogs.0.get().map(|spec| {
+            let value = RwSignal::new(spec.input.as_ref().map(|i| i.2.clone()).unwrap_or_default());
+            let close = move || dialogs.0.set(None);
+            let has_input = spec.input.is_some();
+            let on_confirm = spec.on_confirm;
+            let submit = move |ev: leptos::ev::SubmitEvent| {
+                ev.prevent_default();
+                let v = has_input.then(|| value.get_untracked());
+                close();
+                on_confirm.run(v);
+            };
+            // Fokus dipindah lewat kode: `autofocus` diabaikan browser untuk elemen yang muncul belakangan.
+            let input_ref = NodeRef::<leptos::html::Input>::new();
+            let button_ref = NodeRef::<leptos::html::Button>::new();
+            Effect::new(move |_| {
+                if let Some(el) = input_ref.get() {
+                    let _ = el.focus();
+                    el.select();
+                } else if let Some(el) = button_ref.get() {
+                    let _ = el.focus();
+                }
+            });
+            let confirm_class = if spec.danger {
+                "inline-flex items-center rounded-md bg-down px-4 py-2 text-sm font-medium text-ink transition hover:brightness-110"
+            } else {
+                "btn-primary px-4 py-2"
+            };
+            view! {
+                <div
+                    class="dialog-in fixed inset-0 z-50 flex items-center justify-center bg-ink/70 p-4 backdrop-blur-sm"
+                    on:click=move |_| close()
+                    on:keydown=move |ev| if ev.key() == "Escape" { close() }
+                >
+                    <form
+                        class="w-full max-w-md rounded-xl border border-line bg-panel p-6 shadow-2xl"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="dialog-title"
+                        on:click=|ev| ev.stop_propagation()
+                        on:submit=submit
+                    >
+                        <h2 id="dialog-title" class="font-display text-lg font-semibold">{spec.title.clone()}</h2>
+                        {(!spec.message.is_empty()).then(|| view! {
+                            <p class="mt-2 text-sm leading-relaxed text-muted">{spec.message.clone()}</p>
+                        })}
+                        {spec.input.clone().map(|(label, kind, _)| view! {
+                            <label class="mt-4 flex flex-col gap-1.5 text-sm text-muted">
+                                {label}
+                                <input
+                                    node_ref=input_ref
+                                    type=kind
+                                    required
+                                    autocomplete=if kind == "password" { "new-password" } else { "off" }
+                                    prop:value=value
+                                    on:input=move |ev| value.set(event_target_value(&ev))
+                                />
+                            </label>
+                        })}
+                        <div class="mt-6 flex justify-end gap-2">
+                            <button type="button" class="btn px-4 py-2" on:click=move |_| close()>"Batal"</button>
+                            // Tanpa isian, tombol konfirmasi yang mendapat fokus supaya Enter/Esc langsung bekerja.
+                            <button node_ref=button_ref type="submit" class=confirm_class>{spec.confirm.clone()}</button>
+                        </div>
+                    </form>
+                </div>
+            }
+        })
+    }
+}

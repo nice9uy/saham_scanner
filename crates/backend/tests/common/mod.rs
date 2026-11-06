@@ -109,6 +109,10 @@ impl TestApp {
         (status, parsed)
     }
 
+    pub fn router(&self) -> &Router {
+        &self.router
+    }
+
     pub async fn send(&self, req: Request<Body>) -> (StatusCode, Vec<u8>) {
         let resp = self.router.clone().oneshot(req).await.unwrap();
         let status = resp.status();

@@ -86,3 +86,16 @@ pub async fn fail_abandoned(pool: &PgPool) -> sqlx::Result<()> {
     .await?;
     Ok(())
 }
+
+/// Menghapus catatan riwayat yang sudah selesai. `None` = tidak ada; `Some(false)` = masih berjalan.
+pub async fn delete_finished(pool: &PgPool, id: i64) -> sqlx::Result<Option<bool>> {
+    let status: Option<String> = sqlx::query_scalar("SELECT status FROM ingest_runs WHERE id = $1").bind(id).fetch_optional(pool).await?;
+    match status.as_deref() {
+        None => Ok(None),
+        Some("running") => Ok(Some(false)),
+        Some(_) => {
+            sqlx::query("DELETE FROM ingest_runs WHERE id = $1 AND status <> 'running'").bind(id).execute(pool).await?;
+            Ok(Some(true))
+        }
+    }
+}

@@ -278,3 +278,156 @@ async fn win_rates_are_stored_and_filterable(pool: PgPool) {
     backend::ingest::refresh_win_rates(&pool).await.unwrap();
     assert!(backend::db::win_rates::load(&pool).await.unwrap().is_empty());
 }
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn login_protects_api(pool: PgPool) {
+    use backend::config::Config;
+    use tower::ServiceExt;
+    let mut config = Config::for_tests("");
+    config.auth_enabled = true;
+    let app = TestApp::new(backend::AppState::new(pool.clone(), std::sync::Arc::new(FakeSource::default()), config));
+    let get = |uri: &str, cookie: Option<&str>| {
+        let mut b = Request::builder().method(Method::GET).uri(uri);
+        if let Some(c) = cookie {
+            b = b.header(header::COOKIE, c);
+        }
+        b.body(Body::empty()).unwrap()
+    };
+    let login = |user: &str, pass: &str| {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/auth/login")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"username": user, "password": pass}).to_string()))
+            .unwrap()
+    };
+
+    // Belum ada akun: API terkunci, status memberi tahu.
+    let (status, _) = app.send(get("/api/watchlists", None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = app.send(get("/api/auth/status", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let s: AuthStatusDto = serde_json::from_slice(&body).unwrap();
+    assert_eq!((s.user, s.has_users, s.auth_enabled), (None, false, true));
+    assert_eq!(app.send(get("/api/health", None)).await.0, StatusCode::OK);
+
+    // Akun dibuat seperti oleh scripts/create-superuser.sh.
+    let hash = backend::auth::hash_password("rahasia123").unwrap();
+    assert!(backend::db::users::upsert_superuser(&pool, "admin", &hash).await.unwrap());
+
+    assert_eq!(app.send(login("admin", "salah-sekali")).await.0, StatusCode::BAD_REQUEST);
+    let resp = app.router().clone().oneshot(login("admin", "rahasia123")).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let set_cookie = resp.headers()[header::SET_COOKIE].to_str().unwrap().to_string();
+    assert!(set_cookie.contains("HttpOnly") && set_cookie.contains("SameSite=Strict"));
+    let cookie = set_cookie.split(';').next().unwrap().to_string();
+
+    assert_eq!(app.send(get("/api/watchlists", Some(&cookie))).await.0, StatusCode::OK);
+    let (_, body) = app.send(get("/api/auth/status", Some(&cookie))).await;
+    let s: AuthStatusDto = serde_json::from_slice(&body).unwrap();
+    assert_eq!(s.user.as_deref(), Some("admin"));
+
+    // Reset password lewat script mengeluarkan semua sesi.
+    let hash = backend::auth::hash_password("rahasia-baru").unwrap();
+    assert!(!backend::db::users::upsert_superuser(&pool, "admin", &hash).await.unwrap());
+    assert_eq!(app.send(get("/api/watchlists", Some(&cookie))).await.0, StatusCode::UNAUTHORIZED);
+
+    // Logout menghapus sesi.
+    let resp = app.router().clone().oneshot(login("admin", "rahasia-baru")).await.unwrap();
+    let cookie = resp.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    let logout = Request::builder().method(Method::POST).uri("/api/auth/logout").header(header::COOKIE, &cookie).body(Body::empty()).unwrap();
+    assert_eq!(app.send(logout).await.0, StatusCode::OK);
+    assert_eq!(app.send(get("/api/watchlists", Some(&cookie))).await.0, StatusCode::UNAUTHORIZED);
+
+    // 5 kali gagal: terkunci, bahkan dengan password yang benar.
+    for _ in 0..5 {
+        app.send(login("admin", "tebakan-salah")).await;
+    }
+    assert_eq!(app.send(login("admin", "rahasia-baru")).await.0, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn user_management_rules(pool: PgPool) {
+    use backend::config::Config;
+    use tower::ServiceExt;
+    let mut config = Config::for_tests("");
+    config.auth_enabled = true;
+    let app = TestApp::new(backend::AppState::new(pool.clone(), std::sync::Arc::new(FakeSource::default()), config));
+    let hash = backend::auth::hash_password("admin-pass").unwrap();
+    backend::db::users::upsert_superuser(&pool, "admin", &hash).await.unwrap();
+
+    let req = |method: Method, uri: &str, cookie: &str, body: Option<serde_json::Value>| {
+        let b = Request::builder().method(method).uri(uri).header(header::COOKIE, cookie);
+        match body {
+            Some(j) => b.header(header::CONTENT_TYPE, "application/json").body(Body::from(j.to_string())).unwrap(),
+            None => b.body(Body::empty()).unwrap(),
+        }
+    };
+    let login = |user: &str, pass: &str| {
+        let app = app.router().clone();
+        let body = json!({"username": user, "password": pass}).to_string();
+        async move {
+            let r = Request::builder()
+                .method(Method::POST)
+                .uri("/api/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body))
+                .unwrap();
+            let resp = app.oneshot(r).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "login {}", resp.status());
+            resp.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string()
+        }
+    };
+    let admin = login("admin", "admin-pass").await;
+
+    // Superuser menambah pengguna biasa; nama ganda ditolak.
+    let (s, _) = app.send(req(Method::POST, "/api/users", &admin, Some(json!({"username": "budi", "password": "budi-pass"})))).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (s, _) = app.send(req(Method::POST, "/api/users", &admin, Some(json!({"username": "budi", "password": "lainnya123"})))).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // Pengguna biasa hanya melihat dirinya dan tidak bisa mengelola pengguna.
+    let budi = login("budi", "budi-pass").await;
+    let (_, body) = app.send(req(Method::GET, "/api/users", &budi, None)).await;
+    let list: Vec<UserDto> = serde_json::from_slice(&body).unwrap();
+    assert_eq!(list.iter().map(|u| u.username.as_str()).collect::<Vec<_>>(), ["budi"]);
+    let (s, _) = app.send(req(Method::POST, "/api/users", &budi, Some(json!({"username": "eve", "password": "eve-pass1"})))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    // Ganti password sendiri: password lama wajib benar; sesi yang dipakai tetap berlaku.
+    let (s, _) = app.send(req(Method::POST, "/api/users/me/password", &budi, Some(json!({"current": "salah", "new": "budi-baru1"})))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = app.send(req(Method::POST, "/api/users/me/password", &budi, Some(json!({"current": "budi-pass", "new": "budi-baru1"})))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(app.send(req(Method::GET, "/api/users", &budi, None)).await.0, StatusCode::OK);
+
+    // Superuser mereset password budi: sesi budi keluar.
+    let (_, body) = app.send(req(Method::GET, "/api/users", &admin, None)).await;
+    let list: Vec<UserDto> = serde_json::from_slice(&body).unwrap();
+    let (budi_id, admin_id) = (list.iter().find(|u| u.username == "budi").unwrap().id, list.iter().find(|u| u.username == "admin").unwrap().id);
+    let (s, _) = app.send(req(Method::PUT, &format!("/api/users/{budi_id}/password"), &admin, Some(json!({"password": "dari-admin1"})))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(app.send(req(Method::GET, "/api/users", &budi, None)).await.0, StatusCode::UNAUTHORIZED);
+
+    // Tidak bisa menghapus diri sendiri; pengguna lain bisa.
+    assert_eq!(app.send(req(Method::DELETE, &format!("/api/users/{admin_id}"), &admin, None)).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(app.send(req(Method::DELETE, &format!("/api/users/{budi_id}"), &admin, None)).await.0, StatusCode::NO_CONTENT);
+    let (_, body) = app.send(req(Method::GET, "/api/auth/status", &admin, None)).await;
+    let s: AuthStatusDto = serde_json::from_slice(&body).unwrap();
+    assert!(s.is_superuser);
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn ingest_history_rows_can_be_deleted(pool: PgPool) {
+    use backend::db::ingest_runs;
+    let app = TestApp::new(state(pool.clone(), FakeSource::default()));
+    let done = ingest_runs::start(&pool, "manual").await.unwrap();
+    ingest_runs::finish(&pool, done, "success", 10, &[], None).await.unwrap();
+    let running = ingest_runs::start(&pool, "schedule").await.unwrap();
+
+    assert_eq!(app.request(Method::DELETE, &format!("/api/ingest/runs/{running}"), None).await.0, StatusCode::CONFLICT);
+    assert_eq!(app.request(Method::DELETE, &format!("/api/ingest/runs/{done}"), None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(app.request(Method::DELETE, &format!("/api/ingest/runs/{done}"), None).await.0, StatusCode::NOT_FOUND);
+    let ids: Vec<i64> = ingest_runs::recent(&pool, 10).await.unwrap().into_iter().map(|r| r.id).collect();
+    assert_eq!(ids, [running]);
+}

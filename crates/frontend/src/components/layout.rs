@@ -1,5 +1,5 @@
 use leptos::prelude::*;
-use leptos_router::components::A;
+use leptos_router::components::{A, Outlet};
 use leptos_router::hooks::use_navigate;
 use shared::MoverDto;
 
@@ -9,14 +9,30 @@ const NAV: &[(&str, &str, &str)] = &[
     ("/", "Pasar", "◎"),
     ("/scanner", "Scanner", "⌕"),
     ("/watchlist", "Watchlist", "☆"),
+    ("/berita", "Berita", "▤"),
+];
+
+/// Menu di bawah garis pemisah.
+const LOWER: &[(&str, &str, &str)] = &[
+    ("/settings", "Settings", "⚙"),
     ("/backtest", "Uji Sinyal", "∿"),
     ("/data", "Data", "⇅"),
-    ("/berita", "Berita", "▤"),
-    ("/server", "Server", "▣"),
 ];
 
 #[component]
-pub fn Shell(children: Children) -> impl IntoView {
+pub fn Shell() -> impl IntoView {
+    crate::components::ui::provide_dialogs();
+    let auth = LocalResource::new(api::auth_status);
+    let logout = move |_| {
+        leptos::task::spawn_local(async move {
+            let _ = api::logout().await;
+            let _ = window().location().set_href("/login");
+        });
+    };
+    let user = move || match auth.get() {
+        Some(Ok(s)) => s.user,
+        _ => None,
+    };
     view! {
         <div class="min-h-screen lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
             <aside class="sticky top-0 hidden h-screen flex-col border-r border-line px-5 py-6 lg:flex">
@@ -40,10 +56,36 @@ pub fn Shell(children: Children) -> impl IntoView {
                             }
                         })
                         .collect_view()}
+                    <hr class="my-3 border-line" />
+                    {LOWER
+                        .iter()
+                        .map(|(href, label, icon)| {
+                            view! {
+                                <A
+                                    href=*href
+                                    attr:class="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-muted transition-colors hover:text-paper aria-[current=page]:bg-raised aria-[current=page]:text-paper"
+                                >
+                                    <span class="w-4 text-center font-mono text-brass" aria-hidden="true">{*icon}</span>
+                                    {*label}
+                                </A>
+                            }
+                        })
+                        .collect_view()}
                 </nav>
-                <p class="mt-auto font-mono text-[10px] leading-relaxed text-muted">
-                    "Data harian Yahoo Finance. Bukan rekomendasi jual/beli."
-                </p>
+                <div class="mt-auto space-y-3">
+                    {move || user().map(|u| view! {
+                        <p class="truncate px-3 text-xs text-muted" title=u.clone()>
+                            "Masuk sebagai " <span class="text-paper">{u.clone()}</span>
+                        </p>
+                    })}
+                    <button
+                        class="flex w-full items-center gap-3 rounded-md border border-line px-3 py-2 text-sm text-muted transition-colors hover:border-down/60 hover:text-down"
+                        on:click=logout
+                    >
+                        <span class="w-4 text-center font-mono" aria-hidden="true">"⏻"</span>
+                        "Keluar"
+                    </button>
+                </div>
             </aside>
             <div class="min-w-0 pb-20 lg:pb-0">
                 // Tape dan pencarian menempel bersama di atas saat halaman digulir.
@@ -52,9 +94,11 @@ pub fn Shell(children: Children) -> impl IntoView {
                     <div class="flex items-center gap-3 border-b border-line bg-ink/95 px-4 py-3 backdrop-blur sm:px-6 lg:px-10">
                         <a href="/" class="font-display text-lg font-bold lg:hidden">"Scanner"</a>
                         <StockSearch />
+                        <button class="shrink-0 text-xs text-muted hover:text-down lg:hidden" on:click=logout>"Keluar"</button>
                     </div>
                 </div>
-                <main class="px-4 py-6 sm:px-6 lg:px-10 lg:py-8">{children()}</main>
+                <main class="px-4 py-6 sm:px-6 lg:px-10 lg:py-8"><Outlet /></main>
+                <crate::components::ui::DialogHost />
             </div>
             <nav
                 class="fixed inset-x-0 bottom-0 z-20 grid grid-cols-7 border-t border-line bg-panel/95 backdrop-blur lg:hidden"
@@ -62,6 +106,7 @@ pub fn Shell(children: Children) -> impl IntoView {
             >
                 {NAV
                     .iter()
+                    .chain(LOWER)
                     .map(|(href, label, icon)| {
                         view! {
                             <A

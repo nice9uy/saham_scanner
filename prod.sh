@@ -18,6 +18,8 @@ fi
 # `${VAR}` apa adanya kalau variabel tidak di-set.
 export DB_PORT="${DB_PORT:-5440}"
 export DB_PASSWORD="${DB_PASSWORD:-scanner}"
+export AUTH_ENABLED="${AUTH_ENABLED:-1}"
+export COOKIE_SECURE="${COOKIE_SECURE:-0}"
 export APP_PORT="${APP_PORT:-3000}"
 export INGEST_AT="${INGEST_AT:-17:00}"
 export INGEST_CONCURRENCY="${INGEST_CONCURRENCY:-4}"
@@ -69,7 +71,7 @@ start() {
   info "Membuat image dan menjalankan container scanner-saham-app"
   podman compose up -d --build --force-recreate --no-deps app
   for _ in $(seq 1 60); do
-    if curl -fsS "$URL/api/ingest/status" >/dev/null 2>&1; then
+    if curl -fsS "$URL/api/health" >/dev/null 2>&1; then
       info "Scanner Saham berjalan di $URL"
       info "Log: ./prod.sh logs   ·   Status: ./prod.sh status   ·   Berhenti: ./prod.sh stop"
       return

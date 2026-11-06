@@ -5,11 +5,14 @@ mod pages;
 mod scanner;
 
 use leptos::prelude::*;
-use leptos_router::components::{Route, Router, Routes};
+use leptos_router::components::{ParentRoute, Redirect, Route, Router, Routes};
 use leptos_router::path;
 
 use components::layout::Shell;
-use pages::{backtest::Backtest, dashboard::Dashboard, data::Data, news::News, scanner::Scanner, server::Server, stock::Stock, watchlist::Watchlist};
+use pages::{
+    backtest::Backtest, dashboard::Dashboard, data::Data, login::Login, news::News, scanner::Scanner, settings::Settings,
+    stock::Stock, watchlist::Watchlist,
+};
 
 #[component]
 fn NotFound() -> impl IntoView {
@@ -26,8 +29,10 @@ fn NotFound() -> impl IntoView {
 fn App() -> impl IntoView {
     view! {
         <Router>
-            <Shell>
-                <Routes fallback=NotFound>
+            <Routes fallback=NotFound>
+                // Halaman login tanpa sidebar; halaman lain di dalam Shell.
+                <Route path=path!("/login") view=Login />
+                <ParentRoute path=path!("") view=Shell>
                     <Route path=path!("/") view=Dashboard />
                     <Route path=path!("/scanner") view=Scanner />
                     <Route path=path!("/stock/:ticker") view=Stock />
@@ -35,9 +40,11 @@ fn App() -> impl IntoView {
                     <Route path=path!("/backtest") view=Backtest />
                     <Route path=path!("/data") view=Data />
                     <Route path=path!("/berita") view=News />
-                    <Route path=path!("/server") view=Server />
-                </Routes>
-            </Shell>
+                    <Route path=path!("/settings") view=Settings />
+                    // Alamat lama halaman Server.
+                    <Route path=path!("/server") view=|| view! { <Redirect path="/settings?tab=server" /> } />
+                </ParentRoute>
+            </Routes>
         </Router>
     }
 }

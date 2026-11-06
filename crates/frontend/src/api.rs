@@ -20,6 +20,13 @@ fn offline(_: gloo_net::Error) -> ApiFailure {
 
 async fn failure(resp: Response) -> ApiFailure {
     let status = resp.status();
+    // Sesi habis atau belum login: pindah ke halaman login (kecuali sudah di sana).
+    if status == 401 {
+        let location = leptos::prelude::window().location();
+        if location.pathname().is_ok_and(|p| p != "/login") {
+            let _ = location.set_href("/login");
+        }
+    }
     let message = match resp.json::<ApiError>().await {
         Ok(e) => e.message,
         Err(_) => format!("Server membalas HTTP {status}"),
@@ -43,6 +50,11 @@ async fn json_body<B: Serialize, T: DeserializeOwned>(req: RequestBuilder, body:
     resp.json::<T>().await.map_err(|e| ApiFailure { message: format!("Respons server tidak valid: {e}"), status: 200 })
 }
 
+async fn unit_body<B: Serialize>(req: RequestBuilder, body: &B) -> Res<()> {
+    let resp = req.json(body).map_err(offline)?.send().await.map_err(offline)?;
+    if resp.ok() { Ok(()) } else { Err(failure(resp).await) }
+}
+
 async fn unit(req: RequestBuilder) -> Res<()> {
     let resp = req.send().await.map_err(offline)?;
     if resp.ok() { Ok(()) } else { Err(failure(resp).await) }
@@ -63,6 +75,43 @@ pub async fn scan(req: &ScanRequest) -> Res<ScanResultDto> {
 /// Bisa memakan beberapa detik saat pertama kali dihitung setelah update data.
 pub async fn backtest(liquid: bool) -> Res<BacktestDto> {
     json(Request::get(&format!("/api/backtest?liquid={liquid}"))).await
+}
+
+pub async fn auth_status() -> Res<AuthStatusDto> {
+    json(Request::get("/api/auth/status")).await
+}
+
+pub async fn login(username: &str, password: &str) -> Res<AuthStatusDto> {
+    json_body(Request::post("/api/auth/login"), &LoginDto { username: username.into(), password: password.into() }).await
+}
+
+pub async fn logout() -> Res<AuthStatusDto> {
+    json(Request::post("/api/auth/logout")).await
+}
+
+pub async fn delete_ingest_run(id: i64) -> Res<()> {
+    unit(Request::delete(&format!("/api/ingest/runs/{id}"))).await
+}
+
+pub async fn users() -> Res<Vec<UserDto>> {
+    json(Request::get("/api/users")).await
+}
+
+pub async fn create_user(username: &str, password: &str, is_superuser: bool) -> Res<Vec<UserDto>> {
+    let body = CreateUserDto { username: username.into(), password: password.into(), is_superuser };
+    json_body(Request::post("/api/users"), &body).await
+}
+
+pub async fn delete_user(id: i64) -> Res<()> {
+    unit(Request::delete(&format!("/api/users/{id}"))).await
+}
+
+pub async fn reset_password(id: i64, password: &str) -> Res<()> {
+    unit_body(Request::put(&format!("/api/users/{id}/password")), &ResetPasswordDto { password: password.into() }).await
+}
+
+pub async fn change_password(current: &str, new: &str) -> Res<()> {
+    unit_body(Request::post("/api/users/me/password"), &ChangePasswordDto { current: current.into(), new: new.into() }).await
 }
 
 pub async fn server_status() -> Res<ServerStatusDto> {

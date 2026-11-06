@@ -104,3 +104,41 @@
     background-position: -200% 0;
   }
 }
+
+/* Latar halaman login: grafik bergeser pelan. */
+@keyframes drift {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-8%);
+  }
+}
+.login-drift {
+  animation: drift 60s ease-in-out infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-drift {
+    animation: none;
+  }
+}
+
+/* Dialog bertema: muncul singkat. */
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.dialog-in {
+  animation: dialog-in 120ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog-in {
+    animation: none;
+  }
+}

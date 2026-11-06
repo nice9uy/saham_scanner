@@ -1,8 +1,10 @@
 pub mod backtest;
 pub mod dashboard;
+pub mod login;
 pub mod data;
 pub mod news;
 pub mod scanner;
 pub mod server;
+pub mod settings;
 pub mod stock;
 pub mod watchlist;

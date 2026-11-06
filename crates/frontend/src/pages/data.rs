@@ -4,7 +4,7 @@ use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
 use crate::api;
-use crate::components::ui::{ErrorNote, PageHeader, Skeleton, every};
+use crate::components::ui::{ErrorNote, PageHeader, Skeleton, every, use_dialogs};
 use crate::format;
 
 fn status_label(s: &str) -> (&'static str, &'static str) {
@@ -58,6 +58,25 @@ pub fn Data() -> impl IntoView {
         });
     };
     let running = move || matches!(status.get(), Some(Ok(ref s)) if s.current.is_some());
+    // Menghapus catatan riwayat saja; data harga tetap tersimpan.
+    let dialogs = use_dialogs();
+    let remove = move |id: i64, when: String| {
+        dialogs.confirm(
+            "Hapus riwayat update?",
+            format!("Catatan update {when} akan dihapus. Data harga yang sudah diambil tidak ikut terhapus."),
+            "Hapus",
+            true,
+            move || {
+                spawn_local(async move {
+                    match api::delete_ingest_run(id).await {
+                        Ok(()) => set_notice.set(Some((true, "Riwayat update dihapus".into()))),
+                        Err(e) => set_notice.set(Some((false, e.message))),
+                    }
+                    status.refetch();
+                });
+            },
+        );
+    };
 
     view! {
         <PageHeader eyebrow="Sumber: Yahoo Finance, harian + intraday" title="Data">
@@ -114,11 +133,13 @@ pub fn Data() -> impl IntoView {
                                         <th scope="col" class="px-4 py-2.5 font-normal"><span class="eyebrow">"Status"</span></th>
                                         <th scope="col" class="px-4 py-2.5 text-right font-normal"><span class="eyebrow">"Berhasil"</span></th>
                                         <th scope="col" class="px-4 py-2.5 font-normal"><span class="eyebrow">"Gagal"</span></th>
+                                        <th scope="col" class="px-4 py-2.5 text-right font-normal"><span class="eyebrow">"Aksi"</span></th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {s.history.into_iter().map(|r| {
                                         let (label, tone) = status_label(&r.status);
+                                        let (id, running, when) = (r.id, r.status == "running", format::datetime(&r.started_at));
                                         view! {
                                             <tr class="border-b border-line/50 align-top last:border-0">
                                                 <td class="num px-4 py-2.5 text-muted">{format::datetime(&r.started_at)}</td>
@@ -138,6 +159,17 @@ pub fn Data() -> impl IntoView {
                                                             </details>
                                                         }.into_any()
                                                     }}
+                                                </td>
+                                                <td class="px-4 py-2.5 text-right">
+                                                    {(!running).then(|| view! {
+                                                        <button
+                                                            class="text-xs text-muted hover:text-down"
+                                                            aria-label=format!("Hapus riwayat update {when}")
+                                                            on:click=move |_| remove(id, when.clone())
+                                                        >
+                                                            "Hapus"
+                                                        </button>
+                                                    })}
                                                 </td>
                                             </tr>
                                         }
@@ -229,7 +261,7 @@ fn LivePanel(live: shared::LiveStatusDto) -> impl IntoView {
             </div>
             {live.note.map(|n| view! { <p class="mt-1 text-sm text-brass">{n}</p> })}
             <p class="mt-2 text-xs leading-relaxed text-muted">
-                "Selama jam bursa (Senin–Jumat 09:00–16:15 WIB), saham watchlist dan saham likuid diperbarui setiap putaran, sedangkan saham lain bergiliran sebagian demi sebagian. Satu request tiap beberapa detik supaya tidak dibatasi Yahoo. Harga dari Yahoo tertunda ±15 menit. Semua saham diperbarui final saat update harian pukul 17:00."
+                "Selama jam bursa (Senin–Jumat 09:00–16:15 WIB), harga semua saham diperbarui setiap putaran, 100 saham per request dengan jeda beberapa detik supaya tidak dibatasi Yahoo. Harga dari Yahoo tertunda ±15 menit. Semua saham diperbarui final saat update harian pukul 17:00."
             </p>
         </section>
     }

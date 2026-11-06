@@ -1,3 +1,4 @@
+mod auth;
 pub mod backtest;
 mod brief;
 pub mod chart;
@@ -6,6 +7,7 @@ mod market;
 mod scan;
 mod scans;
 mod server;
+mod users;
 mod stocks;
 mod watchlists;
 
@@ -23,7 +25,7 @@ async fn api_not_found() -> AppError {
 }
 
 pub fn router(state: AppState) -> Router {
-    let api = Router::new()
+    let mut protected = Router::new()
         .route("/stocks", get(stocks::list))
         .route("/stocks/import", post(stocks::import))
         .route("/stocks/{ticker}", get(stocks::detail))
@@ -41,6 +43,21 @@ pub fn router(state: AppState) -> Router {
         .route("/server", get(server::get))
         .route("/ingest/run", post(ingest::run))
         .route("/ingest/status", get(ingest::status))
+        .route("/ingest/runs/{id}", axum::routing::delete(ingest::delete_run))
+        .route("/users", get(users::list).post(users::create))
+        .route("/users/me/password", post(users::change_own_password))
+        .route("/users/{id}", axum::routing::delete(users::delete))
+        .route("/users/{id}/password", put(users::reset_password));
+    if state.config.auth_enabled {
+        protected = protected.route_layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require_login));
+    }
+    // Login, logout, status sesi, dan health check tidak butuh login.
+    let api = Router::new()
+        .route("/auth/status", get(auth::status))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/logout", post(auth::logout))
+        .route("/health", get(auth::health))
+        .merge(protected)
         .fallback(api_not_found);
 
     let mut app = Router::new().nest("/api", api);

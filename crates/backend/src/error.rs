@@ -10,6 +10,12 @@ pub enum AppError {
     NotFound(String),
     Conflict(String),
     Unavailable(String),
+    /// Belum login atau sesi sudah habis.
+    Unauthorized,
+    /// Sudah login, tapi tidak berhak.
+    Forbidden(String),
+    /// Terlalu banyak percobaan (mis. login gagal berulang).
+    TooManyRequests(String),
     Internal(anyhow::Error),
 }
 
@@ -22,6 +28,9 @@ impl IntoResponse for AppError {
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, "not_found", m),
             AppError::Conflict(m) => (StatusCode::CONFLICT, "conflict", m),
             AppError::Unavailable(m) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable", m),
+            AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized", "Silakan login dulu".to_string()),
+            AppError::Forbidden(m) => (StatusCode::FORBIDDEN, "forbidden", m),
+            AppError::TooManyRequests(m) => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests", m),
             AppError::Internal(e) => {
                 tracing::error!("{e:#}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal", "Terjadi kesalahan di server".to_string())

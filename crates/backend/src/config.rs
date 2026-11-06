@@ -21,6 +21,10 @@ pub struct Config {
     pub live_gap_secs: u64,
     /// Jarak minimum antar awal putaran intraday (menit).
     pub live_interval_min: u64,
+    /// Semua endpoint selain login wajib login.
+    pub auth_enabled: bool,
+    /// Cookie sesi hanya dikirim lewat HTTPS. Aktifkan kalau aplikasi dibuka lewat HTTPS.
+    pub cookie_secure: bool,
     /// Direktori hasil `trunk build`; `None` kalau belum ada `index.html`.
     pub static_dir: Option<PathBuf>,
     pub seed_csv: PathBuf,
@@ -43,6 +47,8 @@ impl Config {
             backfill_years: num("BACKFILL_YEARS", "5")?.max(1) as u32,
             cache_bars: num("CACHE_BARS", "300")?.max(260) as usize,
             live_enabled: !matches!(var("LIVE_UPDATE", "1").trim(), "0" | "false" | "off"),
+            auth_enabled: !matches!(var("AUTH_ENABLED", "1").trim(), "0" | "false" | "off"),
+            cookie_secure: matches!(var("COOKIE_SECURE", "0").trim(), "1" | "true" | "on"),
             live_gap_secs: num("LIVE_GAP_SECS", "3")?.max(1),
             live_interval_min: num("LIVE_INTERVAL_MIN", "2")?.max(1),
             static_dir: Some(PathBuf::from(var("STATIC_DIR", "crates/frontend/dist")))
@@ -61,6 +67,8 @@ impl Config {
             backfill_years: 1,
             cache_bars: 300,
             live_enabled: false,
+            auth_enabled: false,
+            cookie_secure: false,
             live_gap_secs: 3,
             live_interval_min: 5,
             static_dir: None,

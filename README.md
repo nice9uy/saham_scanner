@@ -107,6 +107,26 @@ cargo clippy --all-targets -- -D warnings        # lint backend dan engine
 cargo clippy -p frontend --target wasm32-unknown-unknown -- -D warnings   # lint frontend
 ```
 
+## Login
+
+Semua halaman dan API (kecuali login dan `/api/health`) wajib login. Akun **tidak** dibuat lewat web, supaya orang lain di jaringan tidak bisa mendaftar sendiri. Buat akun superuser dari terminal, di folder proyek:
+
+```bash
+scripts/create-superuser.sh           # ditanya nama pengguna dan password
+scripts/create-superuser.sh admin     # langsung untuk nama "admin"
+```
+
+- Password diketik dua kali dan tidak tampil di layar (minimal 8 karakter). Nama pengguna 3–32 karakter: huruf, angka, `.`, `_`, atau `-`.
+- Menjalankan script untuk nama yang sudah ada akan **mengganti password-nya**, dan semua sesi akun itu langsung keluar. Pakai ini untuk reset password.
+- Script memakai container aplikasi kalau sedang berjalan. Kalau tidak, script menyalakan database lalu memakai binary di `target/`.
+- Tanpa terminal (mis. otomatisasi): `SUPERUSER_PASSWORD='...' scripts/create-superuser.sh admin`.
+
+Pengguna lain dikelola di **Settings → User**:
+- Semua pengguna bisa mengganti password sendiri (password lama wajib benar; sesi di perangkat lain dikeluarkan).
+- Superuser bisa melihat semua pengguna, menambah pengguna biasa atau superuser, mereset password (sesi pengguna itu dikeluarkan), dan menghapus pengguna. Akun sendiri dan superuser terakhir tidak bisa dihapus.
+
+Password disimpan sebagai hash Argon2. Sesi berlaku 30 hari lewat cookie `HttpOnly` dan `SameSite=Strict`; database hanya menyimpan hash token sesi. Setelah 5 kali salah password, nama pengguna itu dikunci 5 menit.
+
 ## Konfigurasi
 
 Salin `.env.example` menjadi `.env`, lalu ubah sesuai kebutuhan. `./prod.sh` membaca file ini secara otomatis.
@@ -123,6 +143,8 @@ Salin `.env.example` menjadi `.env`, lalu ubah sesuai kebutuhan. `./prod.sh` mem
 | `LIVE_UPDATE` | `1` | Update intraday selama jam bursa. Isi `0` untuk mematikan |
 | `LIVE_GAP_SECS` | `3` | Jeda antar request intraday (detik; satu request berisi 100 saham). Makin besar, makin aman dari rate limit |
 | `LIVE_INTERVAL_MIN` | `2` | Jarak minimum antar awal putaran intraday (menit) |
+| `AUTH_ENABLED` | `1` | Wajib login. Isi `0` hanya untuk pemakaian lokal tanpa jaringan |
+| `COOKIE_SECURE` | `0` | Isi `1` kalau aplikasi dibuka lewat HTTPS, supaya cookie sesi hanya dikirim lewat HTTPS |
 | `RUST_LOG` | `info,sqlx=warn,tower_http=warn` | Level log |
 | `DATABASE_URL` | `postgres://scanner:scanner@localhost:5440/scanner` | Hanya untuk mode development dan test. Di dalam container alamatnya diatur oleh `compose.yaml` |
 
@@ -308,8 +330,13 @@ Semua endpoint berada di bawah `/api` dan memakai JSON. Respons error berbentuk 
 | `GET /api/market/summary` | Ringkasan pasar |
 | `GET /api/backtest?liquid=true` | Uji historis rating sinyal |
 | `GET /api/brief` | Ringkasan pasar harian (halaman Berita) |
-| `GET /api/server` | Kondisi server: CPU per core, memori, disk, database, cache, status update (halaman Server) |
+| `GET /api/auth/status`, `POST /api/auth/login`, `POST /api/auth/logout` | Status sesi, login, logout (tanpa login) |
+| `GET /api/health` | Pemeriksaan kesiapan untuk `prod.sh` (tanpa login) |
+| `GET/POST /api/users`, `DELETE /api/users/{id}`, `PUT /api/users/{id}/password` | Kelola pengguna (superuser) |
+| `POST /api/users/me/password` | Ganti password sendiri |
+| `GET /api/server` | Kondisi server: CPU per core, memori, disk, database, cache, status update (Settings → Server) |
 | `POST /api/ingest/run`, `GET /api/ingest/status` | Mulai update data dan lihat progresnya |
+| `DELETE /api/ingest/runs/{id}` | Hapus satu catatan riwayat update yang sudah selesai (data harga tetap). Superuser kalau login aktif |
 
 Pilihan `range`: `3m`, `6m`, `1y`, `3y`, `5y`. Format `indicators`: `sma:N`, `ema:N`, `rsi:N`, `atr:N`, `volume_sma:N`, `bb:N:σ×10`, `macd:fast:slow:signal`, `stoch:N:smooth:d`, `supertrend:N:mult×10`, `adx:N`, `psar:step×1000:max×1000`, `ichimoku:tenkan:kijun:senkouB`, `obv`, `ad`, `cmf:N`, `mfi:N`, `rvol:N`.
 

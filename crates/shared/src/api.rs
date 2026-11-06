@@ -369,3 +369,50 @@ pub struct CacheInfoDto {
     pub bars: usize,
     pub loaded_at: Option<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginDto {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthStatusDto {
+    /// Pengguna yang sedang login.
+    pub user: Option<String>,
+    /// `false` = belum ada akun; buat dengan `scripts/create-superuser.sh`.
+    pub has_users: bool,
+    /// `false` = login dimatikan (`AUTH_ENABLED=0`).
+    pub auth_enabled: bool,
+    #[serde(default)]
+    pub is_superuser: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserDto {
+    pub id: i64,
+    pub username: String,
+    pub is_superuser: bool,
+    pub created_at: String,
+    /// Jumlah sesi login yang masih berlaku.
+    pub sessions: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateUserDto {
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub is_superuser: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangePasswordDto {
+    pub current: String,
+    pub new: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResetPasswordDto {
+    pub password: String,
+}

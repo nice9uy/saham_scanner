@@ -2,16 +2,16 @@ use leptos::prelude::*;
 use shared::ServerStatusDto;
 
 use crate::api;
-use crate::components::ui::{ErrorNote, PageHeader, Skeleton, every};
+use crate::components::ui::{ErrorNote, Skeleton, every};
 use crate::format;
 
-/// Kondisi server dan aplikasi, diperbarui tiap 5 detik.
+/// Kondisi server dan aplikasi, diperbarui tiap 5 detik (tab Server di Settings).
 #[component]
-pub fn Server() -> impl IntoView {
+pub fn ServerPanel() -> impl IntoView {
     let status = LocalResource::new(api::server_status);
     every(5, move || status.refetch());
     view! {
-        <PageHeader eyebrow="Diperbarui tiap 5 detik" title="Server" />
+        <p class="mb-4 text-xs text-muted">"Diperbarui tiap 5 detik."</p>
         {move || match status.get() {
             None => view! { <Skeleton class="h-96" /> }.into_any(),
             Some(Err(e)) => view! { <ErrorNote message=e.message /> }.into_any(),
