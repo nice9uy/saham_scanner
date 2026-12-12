@@ -10,6 +10,8 @@ pub enum AppError {
     NotFound(String),
     Conflict(String),
     Unavailable(String),
+    /// Data harga sedang diunduh; coba lagi sebentar lagi.
+    Loading(String),
     /// Belum login atau sesi sudah habis.
     Unauthorized,
     /// Sudah login, tapi tidak berhak.
@@ -28,6 +30,7 @@ impl IntoResponse for AppError {
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, "not_found", m),
             AppError::Conflict(m) => (StatusCode::CONFLICT, "conflict", m),
             AppError::Unavailable(m) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable", m),
+            AppError::Loading(m) => (StatusCode::SERVICE_UNAVAILABLE, "loading", m),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized", "Silakan login dulu".to_string()),
             AppError::Forbidden(m) => (StatusCode::FORBIDDEN, "forbidden", m),
             AppError::TooManyRequests(m) => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests", m),

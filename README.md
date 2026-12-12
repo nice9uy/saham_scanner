@@ -32,8 +32,8 @@ Aplikasi web untuk memindai seluruh saham Bursa Efek Indonesia dengan analisa te
 | Kebutuhan | Cara memasang |
 |---|---|
 | Rust 1.88 atau lebih baru | [rustup.rs](https://rustup.rs) |
-| Target WebAssembly | `rustup target add wasm32-unknown-unknown` |
-| Trunk | `cargo install trunk --locked` |
+| Target WebAssembly | dipasang otomatis oleh `./prod.sh`, atau `rustup target add wasm32-unknown-unknown` |
+| Trunk | dipasang otomatis oleh `./prod.sh`, atau `cargo install trunk --locked` |
 | Podman dan podman-compose | `sudo apt install podman podman-compose` (Debian/Ubuntu) |
 | curl | biasanya sudah ada |
 
@@ -47,10 +47,14 @@ Tailwind CSS, wasm-bindgen, dan wasm-opt diunduh otomatis oleh Trunk saat build 
 
 Perintah ini akan:
 
-1. Build frontend (`trunk build --release`) dan backend (`cargo build --release`) di host.
-2. Menjalankan container database `scanner-saham-db`.
-3. Membuat image aplikasi dan menjalankan container `scanner-saham-app`.
-4. Menunggu sampai aplikasi siap, lalu menampilkan alamatnya.
+1. Memasang target WebAssembly dan Trunk kalau belum ada (hanya sekali, bisa beberapa menit).
+2. Build frontend (`trunk build --release`) dan backend (`cargo build --release`) di host.
+3. Menjalankan container database `scanner-saham-db`.
+4. Membuat image aplikasi dan menjalankan container `scanner-saham-app`.
+5. Meminta nama dan password superuser kalau belum ada akun.
+6. Menunggu sampai data harga dimuat, lalu menampilkan alamatnya.
+
+Tanpa terminal (mis. otomatisasi), isi password lewat environment: `SUPERUSER_PASSWORD='...' ./prod.sh`. Namanya `admin`, kecuali `SUPERUSER_NAME` diisi.
 
 Buka **http://localhost:3000**.
 
@@ -109,7 +113,7 @@ cargo clippy -p frontend --target wasm32-unknown-unknown -- -D warnings   # lint
 
 ## Login
 
-Semua halaman dan API (kecuali login dan `/api/health`) wajib login. Akun **tidak** dibuat lewat web, supaya orang lain di jaringan tidak bisa mendaftar sendiri. Buat akun superuser dari terminal, di folder proyek:
+Semua halaman dan API (kecuali login, `/api/health`, dan `/api/ready`) wajib login. Akun **tidak** dibuat lewat web, supaya orang lain di jaringan tidak bisa mendaftar sendiri. Buat akun superuser dari terminal, di folder proyek:
 
 ```bash
 scripts/create-superuser.sh           # ditanya nama pengguna dan password
@@ -145,6 +149,8 @@ Salin `.env.example` menjadi `.env`, lalu ubah sesuai kebutuhan. `./prod.sh` mem
 | `LIVE_INTERVAL_MIN` | `2` | Jarak minimum antar awal putaran intraday (menit) |
 | `AUTH_ENABLED` | `1` | Wajib login. Isi `0` hanya untuk pemakaian lokal tanpa jaringan |
 | `COOKIE_SECURE` | `0` | Isi `1` kalau aplikasi dibuka lewat HTTPS, supaya cookie sesi hanya dikirim lewat HTTPS |
+| `CARGO_BUILD_JOBS` | 1 per 6 GB RAM | Jumlah kompilasi paralel saat `./prod.sh` melakukan build. Kecilkan kalau memori habis |
+| `DATA_WAIT_MIN` | `15` | Batas `./prod.sh` menunggu data harga pertama (menit) |
 | `RUST_LOG` | `info,sqlx=warn,tower_http=warn` | Level log |
 | `DATABASE_URL` | `postgres://scanner:scanner@localhost:5440/scanner` | Hanya untuk mode development dan test. Di dalam container alamatnya diatur oleh `compose.yaml` |
 
@@ -331,7 +337,8 @@ Semua endpoint berada di bawah `/api` dan memakai JSON. Respons error berbentuk 
 | `GET /api/backtest?liquid=true` | Uji historis rating sinyal |
 | `GET /api/brief` | Ringkasan pasar harian (halaman Berita) |
 | `GET /api/auth/status`, `POST /api/auth/login`, `POST /api/auth/logout` | Status sesi, login, logout (tanpa login) |
-| `GET /api/health` | Pemeriksaan kesiapan untuk `prod.sh` (tanpa login) |
+| `GET /api/health` | Server sudah merespons (tanpa login) |
+| `GET /api/ready` | Data harga sudah dimuat; 503 beserta progresnya kalau belum (tanpa login) |
 | `GET/POST /api/users`, `DELETE /api/users/{id}`, `PUT /api/users/{id}/password` | Kelola pengguna (superuser) |
 | `POST /api/users/me/password` | Ganti password sendiri |
 | `GET /api/server` | Kondisi server: CPU per core, memori, disk, database, cache, status update (Settings → Server) |
@@ -379,7 +386,7 @@ Penjelasan arsitektur lengkap ada di [docs/architecture.md](docs/architecture.md
 | Gejala | Penyebab dan solusi |
 |---|---|
 | `podman compose tidak tersedia` | Pasang dengan `sudo apt install podman-compose` |
-| `trunk tidak ditemukan` | `cargo install trunk --locked` |
+| Build mati mendadak atau WSL restart sendiri | Biasanya memori habis. Jalankan `CARGO_BUILD_JOBS=1 ./prod.sh`; untuk test: `CARGO_BUILD_JOBS=2 cargo test` |
 | Port 3000 atau 5440 sudah dipakai | Ubah `APP_PORT` atau `DB_PORT` di `.env`. Kalau `DB_PORT` diubah, sesuaikan juga `DATABASE_URL` |
 | Halaman menampilkan "Belum ada data harga" | Buka halaman **Data** lalu klik **Update sekarang** |
 | Beberapa saham gagal di riwayat update | Biasanya saham yang disuspensi atau delisting, sehingga Yahoo tidak punya datanya. Saham lain tetap diperbarui |

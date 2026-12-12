@@ -51,12 +51,13 @@ pub fn router(state: AppState) -> Router {
     if state.config.auth_enabled {
         protected = protected.route_layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require_login));
     }
-    // Login, logout, status sesi, dan health check tidak butuh login.
+    // Login, logout, status sesi, health check, dan kesiapan data tidak butuh login.
     let api = Router::new()
         .route("/auth/status", get(auth::status))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
         .route("/health", get(auth::health))
+        .route("/ready", get(auth::ready))
         .merge(protected)
         .fallback(api_not_found);
 

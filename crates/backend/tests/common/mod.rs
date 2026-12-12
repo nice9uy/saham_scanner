@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::Router;
@@ -24,7 +25,12 @@ use tower::ServiceExt;
 pub struct FakeSource {
     responses: Mutex<HashMap<String, VecDeque<Result<Fetched, FetchError>>>>,
     listing: Vec<StockRecord>,
+    index: Vec<PriceBar>,
+    /// Lama respons per ticker, atau `FUNDAMENTALS`.
+    delays: HashMap<String, Duration>,
 }
+
+pub const FUNDAMENTALS: &str = "fundamentals";
 
 impl FakeSource {
     pub fn with(self, ticker: &str, responses: Vec<Result<Fetched, FetchError>>) -> Self {
@@ -36,17 +42,47 @@ impl FakeSource {
         self.listing = listing;
         self
     }
+
+    pub fn with_delay(mut self, key: &str, delay: Duration) -> Self {
+        self.delays.insert(key.to_string(), delay);
+        self
+    }
+
+    async fn wait(&self, key: &str) {
+        if let Some(d) = self.delays.get(key) {
+            tokio::time::sleep(*d).await;
+        }
+    }
+
+    /// Bar yang dikembalikan untuk IHSG.
+    pub fn with_index(mut self, bars: Vec<PriceBar>) -> Self {
+        self.index = bars;
+        self
+    }
 }
 
 #[async_trait]
 impl PriceSource for FakeSource {
     async fn fetch(&self, ticker: &str, _from: NaiveDate, _to: NaiveDate) -> Result<Fetched, FetchError> {
+        self.wait(ticker).await;
         self.responses
             .lock()
             .unwrap()
             .get_mut(ticker)
             .and_then(VecDeque::pop_front)
             .unwrap_or(Err(FetchError::NotFound))
+    }
+
+    async fn fetch_index(&self, _symbol: &str, _from: NaiveDate, _to: NaiveDate) -> Result<Fetched, FetchError> {
+        Ok(Fetched { name: None, bars: self.index.clone() })
+    }
+
+    async fn fetch_fundamentals(
+        &self,
+        _tickers: &[String],
+    ) -> Result<Vec<(String, scanner_core::quality::Fundamentals)>, FetchError> {
+        self.wait(FUNDAMENTALS).await;
+        Ok(vec![])
     }
 
     async fn listing(&self) -> Result<Vec<StockRecord>, FetchError> {
@@ -58,14 +94,18 @@ pub fn day(i: u64) -> NaiveDate {
     NaiveDate::from_ymd_opt(2024, 1, 1).unwrap().checked_add_days(Days::new(i)).unwrap()
 }
 
+/// Satu bar per harga penutupan, mulai `day(0)`.
+pub fn bars_from(closes: impl IntoIterator<Item = f64>) -> Vec<PriceBar> {
+    closes
+        .into_iter()
+        .zip(0..)
+        .map(|(c, i)| PriceBar { date: day(i), open: c, high: c + 1.0, low: c - 1.0, close: c, adj_close: c, volume: 1_000_000 })
+        .collect()
+}
+
 /// `n` bar naik dari `start`.
 pub fn rising_bars(n: u64, start: f64) -> Vec<PriceBar> {
-    (0..n)
-        .map(|i| {
-            let c = start + i as f64;
-            PriceBar { date: day(i), open: c, high: c + 1.0, low: c - 1.0, close: c, adj_close: c, volume: 1_000_000 }
-        })
-        .collect()
+    bars_from((0..n).map(|i| start + i as f64))
 }
 
 pub async fn seed_stock(pool: &PgPool, ticker: &str, name: &str, bars: &[PriceBar]) {

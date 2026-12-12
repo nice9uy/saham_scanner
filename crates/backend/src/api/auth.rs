@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 use shared::{AuthStatusDto, LoginDto};
 
 use crate::AppState;
+use crate::api::scan::NO_DATA;
 use crate::auth::{self, SESSION_DAYS};
 use crate::db::users;
 use crate::error::AppError;
@@ -82,7 +83,21 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result
     with_cookie(status_of(&state, None).await?, auth::cookie("", 0, state.config.cookie_secure))
 }
 
-/// Untuk pemeriksaan kesiapan (`prod.sh`); tidak butuh login.
+/// Server sudah merespons (`prod.sh`); tidak butuh login.
 pub async fn health() -> &'static str {
     "ok"
+}
+
+/// Data harga sudah dimuat sehingga scan bisa dipakai (`prod.sh`); tidak butuh login.
+pub async fn ready(State(state): State<AppState>) -> Result<&'static str, AppError> {
+    // Progres dibaca dulu: update selesai setelah cache dimuat, jadi urutan ini tidak bisa
+    // salah melaporkan "tidak ada data" tepat saat update berakhir.
+    let progress = state.ingest.progress();
+    if state.cache.snapshot().is_some() {
+        return Ok("ok");
+    }
+    Err(match progress {
+        Some(p) => AppError::Loading(format!("Mengunduh data harga: {}/{} saham", p.done, p.total)),
+        None => AppError::Unavailable(NO_DATA.into()),
+    })
 }

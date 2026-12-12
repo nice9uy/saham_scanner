@@ -94,25 +94,19 @@ pub async fn run(config: Config) -> Result<()> {
         .await
         .with_context(|| "tidak bisa terhubung ke PostgreSQL (sudah menjalankan scripts/db.sh start?)")?;
     MIGRATOR.run(&pool).await.context("migrasi database gagal")?;
-    db::ingest_runs::fail_abandoned(&pool).await?;
     seed_if_empty(&pool, &config.seed_csv).await?;
 
     let source = Arc::new(ingest::yahoo::YahooSource::new()?);
     let bind = config.bind_addr.clone();
     let static_dir = config.static_dir.clone();
     let state = AppState::new(pool, source, config);
-    state.cache.reload(&state.pool, state.config.cache_bars).await?;
 
     state.system.spawn();
     ingest::schedule::spawn_scheduler(state.clone());
-    ingest::ensure_index(&state);
     if state.config.live_enabled {
         ingest::live::spawn(state.clone());
     }
-    if db::prices::is_empty(&state.pool).await? {
-        tracing::info!("belum ada data harga, memulai backfill");
-        ingest::trigger(&state, "backfill").map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    }
+    ingest::prepare(&state).await?;
 
     let listener = tokio::net::TcpListener::bind(&bind).await.with_context(|| format!("bind {bind}"))?;
     match &static_dir {

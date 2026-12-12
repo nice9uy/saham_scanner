@@ -76,15 +76,16 @@ pub async fn recent(pool: &PgPool, n: i64) -> sqlx::Result<Vec<IngestRunDto>> {
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
-/// Run yang masih `running` saat server mati ditandai gagal ketika startup.
-pub async fn fail_abandoned(pool: &PgPool) -> sqlx::Result<()> {
-    sqlx::query(
+/// Run yang masih `running` saat server mati ditandai gagal ketika startup. Mengembalikan
+/// pemicu (`trigger`) setiap run itu.
+pub async fn fail_abandoned(pool: &PgPool) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
         "UPDATE ingest_runs SET status = 'failed', finished_at = now(), error = 'Server berhenti saat update berjalan'
-         WHERE status = 'running'",
+         WHERE status = 'running'
+         RETURNING trigger",
     )
-    .execute(pool)
-    .await?;
-    Ok(())
+    .fetch_all(pool)
+    .await
 }
 
 /// Menghapus catatan riwayat yang sudah selesai. `None` = tidak ada; `Some(false)` = masih berjalan.

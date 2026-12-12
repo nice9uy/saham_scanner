@@ -11,3 +11,4 @@ backend = "http://localhost:3000/api"
 
 [tools]
 tailwindcss = "4.1.13"
+wasm_opt = "version_131"

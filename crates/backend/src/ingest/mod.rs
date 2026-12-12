@@ -25,6 +25,9 @@ use crate::AppState;
 /// Hari ke belakang yang diambil ulang saat update incremental (menangkap koreksi data).
 const OVERLAP_DAYS: u64 = 5;
 
+/// Pemicu unduhan pertama (seluruh riwayat).
+const BACKFILL: &str = "backfill";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fetched {
     pub name: Option<String>,
@@ -86,8 +89,8 @@ struct HandleInner {
     done: AtomicUsize,
     total: AtomicUsize,
     failed: AtomicUsize,
-    /// Naik setiap update harian selesai; hasil yang bergantung pada seluruh riwayat
-    /// (mis. backtest) dihitung ulang kalau versinya berubah.
+    /// Naik setiap update harian selesai atau riwayat IHSG baru diambil saat start; hasil yang
+    /// bergantung pada seluruh riwayat (mis. backtest) dihitung ulang kalau versinya berubah.
     version: AtomicU64,
 }
 
@@ -132,6 +135,11 @@ impl IngestHandle {
 
     pub fn version(&self) -> u64 {
         self.inner.version.load(Ordering::SeqCst)
+    }
+
+    /// Menandai riwayat data berubah (lihat `HandleInner::version`).
+    fn bump_version(&self) {
+        self.inner.version.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn progress(&self) -> Option<IngestProgressDto> {
@@ -245,6 +253,22 @@ async fn ingest_fundamentals(pool: &PgPool, source: &dyn PriceSource) -> Result<
     Ok(())
 }
 
+/// Saat start: memuat cache, lalu melengkapi data yang belum ada di background. Backfill sudah
+/// mencakup IHSG, fundamental, dan win rate; menjalankan `ensure_index` bersamaan akan memuat cache
+/// di tengah unduhan, sehingga scan memakai sebagian saham saja. Karena alasan yang sama, cache
+/// dibiarkan kosong kalau backfill sebelumnya terputus (server mati) dan harus dilanjutkan.
+pub async fn prepare(state: &AppState) -> anyhow::Result<()> {
+    let interrupted = ingest_runs::fail_abandoned(&state.pool).await?.iter().any(|t| t == BACKFILL);
+    if interrupted || prices::is_empty(&state.pool).await? {
+        tracing::info!(melanjutkan = interrupted, "data harga belum lengkap, memulai backfill");
+        trigger(state, BACKFILL).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    } else {
+        state.cache.reload(&state.pool, state.config.cache_bars).await?;
+        ensure_index(state);
+    }
+    Ok(())
+}
+
 /// Saat start: kalau data IHSG atau fundamental belum ada (mis. baru upgrade), ambil sekarang lalu
 /// muat ulang cache, supaya keduanya langsung berlaku tanpa menunggu update harian.
 pub fn ensure_index(state: &AppState) {
@@ -255,6 +279,7 @@ pub fn ensure_index(state: &AppState) {
             match ingest_index(&state.pool, state.source.as_ref(), &state.run_options()).await {
                 Ok(()) => {
                     tracing::info!("data IHSG diambil");
+                    state.ingest.bump_version();
                     fetched = true;
                 }
                 Err(e) => tracing::warn!("IHSG gagal diambil, dicoba lagi saat update harian: {e}"),
@@ -352,7 +377,7 @@ pub fn trigger(state: &AppState, trigger: &'static str) -> Result<(), AppError> 
         if let Err(e) = state.cache.reload(&state.pool, state.config.cache_bars).await {
             tracing::error!("gagal memuat ulang cache: {e:#}");
         }
-        guard.inner.version.fetch_add(1, Ordering::SeqCst);
+        state.ingest.bump_version();
         drop(guard);
     });
     Ok(())

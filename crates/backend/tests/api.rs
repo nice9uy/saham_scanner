@@ -208,6 +208,38 @@ async fn backtest_needs_history_then_reports_all_levels(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn backtest_is_recomputed_after_startup_fetches_ihsg(pool: PgPool) {
+    use backend::db::index_prices;
+    // Tren naik bergelombang: setiap koreksi kecil selesai, MACD memotong naik dan muncul Best Buy baru.
+    let days = 400;
+    let wavy = (0..days).map(|i| 2000.0 + 3.0 * i as f64 + 60.0 * (i as f64 * 0.16).sin());
+    seed_stock(&pool, "WAVE", "Wave Tbk", &bars_from(wavy)).await;
+    // IHSG turun terus: selalu di bawah SMA 50, jadi semua Best Buy harus dibatalkan.
+    let falling = bars_from((0..days).map(|i| 9000.0 - i as f64));
+    let app = TestApp::new(state(pool.clone(), FakeSource::default().with_index(falling)));
+    let best_buys = || async {
+        let (status, dto): (_, BacktestDto) = app.json(Method::GET, "/api/backtest?liquid=false", None).await;
+        assert_eq!(status, StatusCode::OK);
+        dto.rows.iter().find(|r| r.level == Some(SignalLevel::BestBuy)).unwrap().stats[0].count
+    };
+
+    // Backtest diminta sebelum data IHSG selesai diambil saat start.
+    assert!(best_buys().await > 0, "tanpa IHSG, Best Buy tidak dibatasi kondisi pasar");
+    backend::ingest::ensure_index(&app.state);
+
+    let mut last = usize::MAX;
+    for _ in 0..50 {
+        last = best_buys().await;
+        if last == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(index_prices::last_date(&pool, index_prices::IHSG).await.unwrap().is_some(), "IHSG tersimpan");
+    assert_eq!(last, 0, "hasil lama dari sebelum IHSG masuk masih dipakai");
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
 async fn brief_summarizes_market(pool: PgPool) {
     let app = TestApp::new(state(pool.clone(), FakeSource::default()));
     let (status, _) = app.request(Method::GET, "/api/brief", None).await;
@@ -415,6 +447,71 @@ async fn user_management_rules(pool: PgPool) {
     let (_, body) = app.send(req(Method::GET, "/api/auth/status", &admin, None)).await;
     let s: AuthStatusDto = serde_json::from_slice(&body).unwrap();
     assert!(s.is_superuser);
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn ready_without_login_only_after_prices_are_loaded(pool: PgPool) {
+    let mut config = backend::config::Config::for_tests("");
+    config.auth_enabled = true;
+    let app = TestApp::new(backend::AppState::new(pool.clone(), std::sync::Arc::new(FakeSource::default()), config));
+
+    let (status, e): (_, ApiError) = app.json(Method::GET, "/api/ready", None).await;
+    assert_eq!((status, e.error.as_str()), (StatusCode::SERVICE_UNAVAILABLE, "unavailable"));
+
+    // Update sedang berjalan: kode berbeda, supaya prod.sh tahu masih perlu menunggu.
+    let guard = app.state.ingest.try_begin().unwrap();
+    let (status, e): (_, ApiError) = app.json(Method::GET, "/api/ready", None).await;
+    assert_eq!((status, e.error.as_str()), (StatusCode::SERVICE_UNAVAILABLE, "loading"));
+    assert!(e.message.contains("0/0"), "{}", e.message);
+    drop(guard);
+
+    seed_stock(&pool, "AAAA", "Alpha Tbk", &rising_bars(30, 100.0)).await;
+    app.state.cache.reload(&pool, 300).await.unwrap();
+    assert_eq!(app.request(Method::GET, "/api/ready", None).await.0, StatusCode::OK);
+}
+
+/// Menunggu `/api/ready`, lalu mengembalikan jumlah saham di cache saat itu.
+async fn stocks_loaded_when_ready(app: &TestApp) -> usize {
+    for _ in 0..200 {
+        if app.request(Method::GET, "/api/ready", None).await.0 == StatusCode::OK {
+            return app.state.cache.snapshot().unwrap().last.len();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("tidak pernah siap");
+}
+
+fn fetched(bars: Vec<backend::db::prices::PriceBar>) -> Vec<Result<backend::ingest::Fetched, backend::ingest::FetchError>> {
+    vec![Ok(backend::ingest::Fetched { name: None, bars })]
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn first_start_is_ready_only_after_every_stock_is_loaded(pool: PgPool) {
+    use std::time::Duration;
+    seed_stock(&pool, "FAST", "Fast Tbk", &[]).await;
+    seed_stock(&pool, "SLOW", "Slow Tbk", &[]).await;
+    // Data fundamental tiba setelah FAST tersimpan, tapi sebelum SLOW selesai diunduh.
+    let source = FakeSource::default()
+        .with("FAST", fetched(rising_bars(30, 100.0)))
+        .with("SLOW", fetched(rising_bars(30, 100.0)))
+        .with_delay(FUNDAMENTALS, Duration::from_millis(500))
+        .with_delay("SLOW", Duration::from_millis(1500));
+    let app = TestApp::new(state(pool, source));
+    backend::ingest::prepare(&app.state).await.unwrap();
+    assert_eq!(stocks_loaded_when_ready(&app).await, 2, "siap sebelum semua saham dimuat");
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn interrupted_first_download_is_resumed_on_start(pool: PgPool) {
+    // Server mati di tengah backfill: DONE sudah tersimpan, LEFT belum.
+    seed_stock(&pool, "DONE", "Done Tbk", &rising_bars(30, 100.0)).await;
+    seed_stock(&pool, "LEFT", "Left Tbk", &[]).await;
+    backend::db::ingest_runs::start(&pool, "backfill").await.unwrap();
+
+    let source = FakeSource::default().with("DONE", fetched(vec![])).with("LEFT", fetched(rising_bars(30, 200.0)));
+    let app = TestApp::new(state(pool, source));
+    backend::ingest::prepare(&app.state).await.unwrap();
+    assert_eq!(stocks_loaded_when_ready(&app).await, 2, "unduhan yang terputus tidak dilanjutkan");
 }
 
 #[sqlx::test(migrator = "backend::MIGRATOR")]
