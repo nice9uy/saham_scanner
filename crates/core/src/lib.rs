@@ -16,6 +16,7 @@ pub use engine::{AVG_VALUE_COL, Annotations, StockMeta, format_day, run_scan, ru
 
 pub mod backtest;
 pub mod brief;
+pub mod foreign;
 pub mod market;
 pub use market::MarketRegime;
 pub mod portfolio;

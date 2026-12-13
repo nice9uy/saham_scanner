@@ -11,6 +11,7 @@ async fn main() -> anyhow::Result<()> {
     match args.next().as_deref() {
         None => backend::run(Config::from_env()?).await,
         Some("create-superuser") => backend::cli::create_superuser(Config::from_env()?, args.next()).await,
-        Some(other) => anyhow::bail!("perintah tidak dikenal: {other}. Pilihan: create-superuser [nama]"),
+        Some("foreign") => backend::cli::foreign(Config::from_env()?, &args.collect::<Vec<_>>()).await,
+        Some(other) => anyhow::bail!("perintah tidak dikenal: {other}. Pilihan: create-superuser [nama], foreign"),
     }
 }

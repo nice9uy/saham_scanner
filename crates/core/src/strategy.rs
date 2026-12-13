@@ -5,6 +5,7 @@
 //! hari", cara ini memisahkan kemampuan memilih saham dari pasar yang sedang naik.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
 use chrono::{Datelike, NaiveDate};
 use polars::prelude::*;
@@ -12,7 +13,7 @@ use shared::{ScanRequest, StrategyDto, StrategyStatsDto, StrategyVerdict, Strate
 
 use crate::backtest::{COST_PCT, HORIZONS, WARMUP, levels, stats, year_of};
 use crate::engine::{AVG_VALUE_COL, avg_value_expr, in_listing, matched_expr, requested_indicators};
-use crate::frame::{columns, sorted};
+use crate::frame::{Columns, columns, sorted};
 use crate::indicators::add_indicators;
 use crate::{CoreError, MarketRegime, StockMeta, format_day, validate};
 
@@ -24,16 +25,23 @@ const N: usize = HORIZONS.len();
 /// (hari sinyal, hasil dalam persen)
 type Trade = (i32, f64);
 
+/// Hasil setiap sinyal beserta pembandingnya. Dipakai bersama oleh semua uji historis yang
+/// membandingkan sinyal dengan saham lain pada hari yang sama.
+#[derive(Default)]
+pub(crate) struct Edge {
+    trades: [Vec<Trade>; N],
+    /// Jumlah dan banyaknya hasil semua saham yang lolos filter, per hari.
+    days: BTreeMap<i32, [(f64, u32); N]>,
+    tickers: usize,
+}
+
 /// Mengumpulkan hasil per kelompok saham supaya seluruh riwayat tidak perlu dimuat sekaligus.
 pub struct Strategy {
     req: ScanRequest,
     market: MarketRegime,
     meta: HashMap<String, StockMeta>,
     allowed: Option<HashSet<String>>,
-    trades: [Vec<Trade>; N],
-    /// Jumlah dan banyaknya hasil semua saham yang lolos filter, per hari.
-    days: BTreeMap<i32, [(f64, u32); N]>,
-    tickers: usize,
+    edge: Edge,
 }
 
 impl Strategy {
@@ -53,7 +61,7 @@ impl Strategy {
                     .into(),
             ));
         }
-        Ok(Self { req, market, meta, allowed, trades: Default::default(), days: BTreeMap::new(), tickers: 0 })
+        Ok(Self { req, market, meta, allowed, edge: Edge::default() })
     }
 
     /// Menambahkan satu kelompok saham. Seluruh riwayat satu ticker harus ada dalam satu panggilan.
@@ -92,33 +100,45 @@ impl Strategy {
             {
                 continue;
             }
-            let mut used = false;
-            for t in g.start + WARMUP..g.end - 1 {
-                let Some(entry) = cols.entry_after(t).filter(|_| eligible(t)) else {
-                    continue;
-                };
-                let fresh = hit(t) && !hit(t - 1);
-                for (k, h) in HORIZONS.iter().enumerate() {
-                    let exit = t + *h as usize;
-                    if exit >= g.end {
-                        break;
-                    }
-                    if !cols.close[exit].is_finite() {
-                        continue;
-                    }
-                    let r = (cols.close[exit] / entry - 1.0) * 100.0;
-                    used = true;
-                    let day = &mut self.days.entry(cols.dates[t]).or_default()[k];
-                    day.0 += r;
-                    day.1 += 1;
-                    if fresh {
-                        self.trades[k].push((cols.dates[t], r));
-                    }
-                }
-            }
-            self.tickers += usize::from(used);
+            self.edge.add(&cols, g.start + WARMUP..g.end, &eligible, &|t| hit(t) && !hit(t - 1));
         }
         Ok(())
+    }
+
+    pub fn finish(self) -> StrategyDto {
+        self.edge.finish()
+    }
+}
+
+impl Edge {
+    /// Menambahkan satu saham. `days`: baris yang dinilai, sampai akhir riwayat saham itu.
+    /// `eligible`: ikut dibandingkan pada hari itu. `fresh`: sinyal baru muncul pada hari itu.
+    pub fn add(&mut self, cols: &Columns, days: Range<usize>, eligible: &dyn Fn(usize) -> bool, fresh: &dyn Fn(usize) -> bool) {
+        let mut used = false;
+        for t in days.start..days.end.saturating_sub(1) {
+            let Some(entry) = cols.entry_after(t).filter(|_| eligible(t)) else {
+                continue;
+            };
+            let fresh = fresh(t);
+            for (k, h) in HORIZONS.iter().enumerate() {
+                let exit = t + *h as usize;
+                if exit >= days.end {
+                    break;
+                }
+                if !cols.close[exit].is_finite() {
+                    continue;
+                }
+                let r = (cols.close[exit] / entry - 1.0) * 100.0;
+                used = true;
+                let day = &mut self.days.entry(cols.dates[t]).or_default()[k];
+                day.0 += r;
+                day.1 += 1;
+                if fresh {
+                    self.trades[k].push((cols.dates[t], r));
+                }
+            }
+        }
+        self.tickers += usize::from(used);
     }
 
     pub fn finish(self) -> StrategyDto {
@@ -315,7 +335,7 @@ mod tests {
             let mut s = Strategy::new(above(150.0), MarketRegime::default(), HashMap::new(), None).unwrap();
             s.add(&closes(&[("WAVE", series)])).unwrap();
             // Sinyal yang seluruh transaksinya selesai sebelum hari ke-320.
-            s.trades[0].iter().copied().filter(|(d, _)| *d + 5 < BASE_DAY + 320).collect::<Vec<_>>()
+            s.edge.trades[0].iter().copied().filter(|(d, _)| *d + 5 < BASE_DAY + 320).collect::<Vec<_>>()
         };
         let a = early(full);
         assert!(!a.is_empty());

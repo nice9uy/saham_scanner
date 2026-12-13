@@ -1,9 +1,32 @@
 use std::env;
+use std::fmt;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 
 pub const DEFAULT_DATABASE_URL: &str = "postgres://scanner:scanner@localhost:5440/scanner";
+
+/// Kunci API. Isinya tidak pernah ikut tercetak ke log atau pesan error.
+#[derive(Clone)]
+pub struct Secret(String);
+
+impl Secret {
+    /// `None` kalau kosong.
+    pub fn new(value: &str) -> Option<Self> {
+        let value = value.trim();
+        (!value.is_empty()).then(|| Self(value.to_string()))
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("***")
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -28,6 +51,10 @@ pub struct Config {
     /// Direktori hasil `trunk build`; `None` kalau belum ada `index.html`.
     pub static_dir: Option<PathBuf>,
     pub seed_csv: PathBuf,
+    /// Sumber data dana asing: `zapi`, `sectors`, atau `file` (hanya impor manual).
+    pub foreign_source: String,
+    pub zapi_key: Option<Secret>,
+    pub sectors_key: Option<Secret>,
 }
 
 impl Config {
@@ -54,6 +81,9 @@ impl Config {
             static_dir: Some(PathBuf::from(var("STATIC_DIR", "crates/frontend/dist")))
                 .filter(|dir| dir.join("index.html").exists()),
             seed_csv: PathBuf::from(var("SEED_CSV", "data/idx_stocks.csv")),
+            foreign_source: var("FOREIGN_SOURCE", "zapi"),
+            zapi_key: Secret::new(&var("ZAPI_KEY", "")),
+            sectors_key: Secret::new(&var("SECTORS_KEY", "")),
         })
     }
 
@@ -73,6 +103,9 @@ impl Config {
             live_interval_min: 5,
             static_dir: None,
             seed_csv: PathBuf::new(),
+            foreign_source: "file".into(),
+            zapi_key: None,
+            sectors_key: None,
         }
     }
 }
@@ -92,6 +125,15 @@ pub fn parse_hhmm(s: &str) -> Result<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secrets_are_never_printed() {
+        let mut c = Config::for_tests("");
+        c.zapi_key = Secret::new(" rahasia ");
+        assert_eq!(c.zapi_key.as_ref().map(Secret::expose), Some("rahasia"));
+        assert!(!format!("{c:?}").contains("rahasia"));
+        assert!(Secret::new("  ").is_none());
+    }
 
     #[test]
     fn parses_hhmm() {

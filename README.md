@@ -151,6 +151,8 @@ Salin `.env.example` menjadi `.env`, lalu ubah sesuai kebutuhan. `./prod.sh` mem
 | `LIVE_INTERVAL_MIN` | `2` | Jarak minimum antar awal putaran intraday (menit) |
 | `AUTH_ENABLED` | `1` | Wajib login. Isi `0` hanya untuk pemakaian lokal tanpa jaringan |
 | `COOKIE_SECURE` | `0` | Isi `1` kalau aplikasi dibuka lewat HTTPS, supaya cookie sesi hanya dikirim lewat HTTPS |
+| `FOREIGN_SOURCE` | `zapi` | Sumber data dana asing: `zapi`, `sectors`, atau `file` (impor manual dari IDX) |
+| `ZAPI_KEY` / `SECTORS_KEY` | kosong | Kunci API sumber yang dipilih. Simpan hanya di `.env` |
 | `CARGO_BUILD_JOBS` | 1 per 6 GB RAM | Jumlah kompilasi paralel saat `./prod.sh` melakukan build. Kecilkan kalau memori habis |
 | `DATA_WAIT_MIN` | `15` | Batas `./prod.sh` menunggu data harga pertama (menit) |
 | `RUST_LOG` | `info,sqlx=warn,tower_http=warn` | Level log |
