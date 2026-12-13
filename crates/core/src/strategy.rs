@@ -18,10 +18,6 @@ use crate::{CoreError, MarketRegime, StockMeta, format_day, validate};
 
 /// Sinyal minimal di setiap periode supaya hasilnya layak disimpulkan.
 const MIN_SIGNALS: usize = 30;
-/// Saham yang seharian hanya punya satu harga dan naik lebih dari ini dianggap terkunci di batas auto
-/// reject atas: antre beli, tapi tidak ada yang menjual. Batas terendah di bursa 10%; pembulatan
-/// fraksi harga pada saham murah bisa menurunkannya sampai sekitar 5%.
-const LOCKED_UP: f64 = 1.05;
 const HIT_COL: &str = "__hit";
 const N: usize = HORIZONS.len();
 
@@ -74,23 +70,13 @@ impl Strategy {
             .collect()?;
         let cols = columns(&df)?;
         let matched: Vec<bool> = df.column(HIT_COL)?.bool()?.iter().map(|v| v == Some(true)).collect();
-        let f64s = |name: &str| -> Result<Vec<f64>, CoreError> {
-            Ok(df.column(name)?.f64()?.iter().map(|v| v.unwrap_or(f64::NAN)).collect())
-        };
-        let (open, avg_value) = (f64s("open")?, f64s(AVG_VALUE_COL)?);
+        let avg_value: Vec<f64> = df.column(AVG_VALUE_COL)?.f64()?.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
 
         // Filter yang berubah setiap hari dinilai dengan angka hari itu. NaN tidak pernah lolos.
         let eligible = |t: usize| {
             u.min_price.is_none_or(|p| cols.close[t] >= p)
                 && u.max_price.is_none_or(|p| cols.close[t] <= p)
                 && u.min_avg_value_20d.is_none_or(|v| avg_value[t] >= v)
-        };
-        // Saham yang disuspensi atau terkunci di batas atas tidak bisa dibeli keesokan harinya. Kalau
-        // ikut dihitung, hasil aturan breakout tampak jauh lebih bagus dari kenyataan.
-        let buyable = |t: usize| {
-            let (entry, next) = (open[t + 1], t + 1);
-            let locked = cols.high[next] <= cols.low[next] && entry > cols.close[t] * LOCKED_UP;
-            entry.is_finite() && entry > 0.0 && cols.volume[next] > 0.0 && !locked
         };
         let hit = |t: usize| {
             matched[t]
@@ -108,10 +94,9 @@ impl Strategy {
             }
             let mut used = false;
             for t in g.start + WARMUP..g.end - 1 {
-                if !eligible(t) || !buyable(t) {
+                let Some(entry) = cols.entry_after(t).filter(|_| eligible(t)) else {
                     continue;
-                }
-                let entry = open[t + 1];
+                };
                 let fresh = hit(t) && !hit(t - 1);
                 for (k, h) in HORIZONS.iter().enumerate() {
                     let exit = t + *h as usize;

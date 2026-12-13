@@ -10,12 +10,29 @@ use crate::CoreError;
 pub(crate) struct Columns {
     pub tickers: Vec<String>,
     pub dates: Vec<i32>,
+    pub open: Vec<f64>,
     pub high: Vec<f64>,
     pub low: Vec<f64>,
     pub close: Vec<f64>,
     pub volume: Vec<f64>,
     /// Rentang baris untuk tiap ticker (DataFrame harus terurut per ticker, date).
     pub groups: Vec<Range<usize>>,
+}
+
+/// Saham yang seharian hanya punya satu harga dan naik lebih dari ini dianggap terkunci di batas auto
+/// reject atas: antre beli, tapi tidak ada yang menjual. Batas terendah di bursa 10%; pembulatan
+/// fraksi harga pada saham murah bisa menurunkannya sampai sekitar 5%.
+const LOCKED_UP: f64 = 1.05;
+
+impl Columns {
+    /// Harga beli di open hari setelah `t` (baris `t + 1` harus milik ticker yang sama). `None` kalau
+    /// sahamnya tidak bisa dibeli hari itu: tidak ada transaksi (misalnya disuspensi) atau terkunci di
+    /// batas atas. Kalau ikut dihitung, hasil uji historis tampak lebih bagus dari kenyataan.
+    pub fn entry_after(&self, t: usize) -> Option<f64> {
+        let (entry, next) = (self.open[t + 1], t + 1);
+        let locked = self.high[next] <= self.low[next] && entry > self.close[t] * LOCKED_UP;
+        (entry.is_finite() && entry > 0.0 && self.volume[next] > 0.0 && !locked).then_some(entry)
+    }
 }
 
 pub(crate) fn sorted(df: &DataFrame) -> Result<DataFrame, CoreError> {
@@ -39,5 +56,14 @@ pub(crate) fn columns(df: &DataFrame) -> Result<Columns, CoreError> {
             start = i;
         }
     }
-    Ok(Columns { tickers, dates, high: f("high")?, low: f("low")?, close: f("close")?, volume: f("volume")?, groups })
+    Ok(Columns {
+        tickers,
+        dates,
+        open: f("open")?,
+        high: f("high")?,
+        low: f("low")?,
+        close: f("close")?,
+        volume: f("volume")?,
+        groups,
+    })
 }

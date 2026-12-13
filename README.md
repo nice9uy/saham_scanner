@@ -210,25 +210,26 @@ Halaman **Uji Sinyal** menguji rating di atas pada seluruh riwayat harga (±5 ta
 
 - Sinyal dihitung pada hari rating sebuah saham **baru berubah** menjadi level itu, termasuk pembatalan Best Buy oleh peringatan risiko.
 - Posisi dianggap dibeli di harga **pembukaan hari berikutnya**, lalu dijual di penutupan hari ke-5, 10, atau 20 setelah sinyal.
+- Hari ketika saham **tidak bisa dibeli** dilewati, baik untuk sinyal maupun pembanding: tidak ada transaksi keesokan harinya (misalnya disuspensi), atau seharian terkunci di satu harga lebih dari 5% di atas penutupan (auto reject atas). Aturan yang sama dipakai Uji Strategi dan win rate.
 - **Pembanding:** semua hari bursa pada saham yang sama. Sinyal beli dianggap berguna kalau rata-ratanya minimal 0,5 poin di atas pembanding; sinyal jual kalau minimal 0,5 poin di bawahnya.
 - "Tepat" untuk sinyal beli berarti untung setelah biaya 0,4% (beli 0,15% + jual 0,25%); untuk Sell dan Best Sell berarti harganya turun.
 - Pilihan **Saham likuid** hanya menghitung hari ketika rata-rata nilai transaksi 20 hari ≥ Rp1 miliar.
 - Bagian **Cara keluar setelah Best Buy** membandingkan jual tetap setelah 20 hari dengan trailing stop (high tertinggi sejak beli − 3 × ATR 22, paling lama 60 hari) pada sinyal yang sama.
 - Hasil disimpan dan baru dihitung ulang setelah update harian berikutnya. Perhitungan pertama butuh beberapa detik.
 
-**Hasil per 8 Oktober 2026 (saham likuid, dipegang 20 hari):**
+**Hasil per 11 Desember 2026 (saham likuid, dipegang 20 hari):**
 
 | Rating | Sinyal | Rata-rata | Median | Tepat |
 |---|---|---|---|---|
-| Best Buy (dengan filter IHSG) | 2.642 | +1,52% | −0,94% | 43% untung |
-| Best Buy (tanpa filter IHSG, aturan lama) | 4.071 | +0,35% | −1,40% | 41% untung |
-| Buy | 10.750 | +0,74% | −2,16% | 40% untung |
-| Sell | 12.341 | −0,89% | −1,59% | 56% turun |
-| Best Sell | 3.572 | −0,12% | −0,74% | 54% turun |
-| Pembanding (semua hari) | 294.049 | +0,64% | −1,42% | 42% untung |
+| Best Buy | 2.485 | +1,65% | −0,87% | 44% untung |
+| Buy | 10.470 | +0,18% | −2,27% | 40% untung |
+| Sell | 12.447 | −1,34% | −1,75% | 57% turun |
+| Best Sell | 3.504 | −0,19% | −0,71% | 53% turun |
+| Pembanding (semua hari) | 293.356 | +0,01% | −1,58% | 41% untung |
 
-Catatan dari pengujian ini:
-- **Filter IHSG di atas SMA 50** adalah satu-satunya aturan tambahan yang memperbaiki Best Buy di setiap tahun, pada horizon 10 maupun 20 hari. Aturan lain yang diuji tidak konsisten atau justru memperburuk: syarat volume ≥ 1,5–2× rata-rata, kekuatan relatif terhadap IHSG, dan rasio untung-rugi ≥ 2.
+Catatan dari pengujian ini (poin tentang filter IHSG diuji 8 Oktober 2026, sebelum hari yang tidak bisa dibeli dilewati):
+- Melewati hari yang tidak bisa dibeli paling berpengaruh pada **Buy**: rata-ratanya turun dari +0,43% menjadi +0,18%, kurang dari 0,5 poin di atas pembanding. Best Buy dan Sell hampir tidak berubah.
+- **Filter IHSG di atas SMA 50** (Best Buy tanpa filter ini: +0,35%, dengan filter: +1,52%) adalah satu-satunya aturan tambahan yang memperbaiki Best Buy di setiap tahun, pada horizon 10 maupun 20 hari. Aturan lain yang diuji tidak konsisten atau justru memperburuk: syarat volume ≥ 1,5–2× rata-rata, kekuatan relatif terhadap IHSG, dan rasio untung-rugi ≥ 2.
 - Perbaikan itu terutama datang dari **kondisi pasar**. Saat IHSG di atas SMA 50, saham likuid acak pun rata-rata naik +1,91% dalam 20 hari. Jadi Best Buy membantu memilih *waktu* masuk, belum terbukti lebih jeli memilih *saham*.
 - Rating **Sell** paling konsisten: saham yang baru masuk Sell lebih lemah daripada rata-rata di setiap tahun. Rating ini berguna untuk memutuskan saham mana yang dihindari atau dijual.
 - Median hampir selalu negatif: sebagian besar saham turun dalam 20 hari, dan rata-rata positif ditopang segelintir saham yang melonjak. Stop loss tetap penting.
@@ -239,7 +240,7 @@ Halaman **Uji Strategi** menguji aturan buatan sendiri, dengan penyusun aturan, 
 
 - Sinyal dihitung pada hari sebuah saham **baru memenuhi** aturan. Cara masuk, lama dipegang (5, 10, atau 20 hari), dan biaya 0,4% sama seperti Uji Sinyal.
 - **Pembanding:** rata-rata semua saham yang lolos filter **pada hari yang sama**. Pasar yang sedang naik mengangkat keduanya, jadi selisihnya menunjukkan kemampuan aturan memilih *saham*.
-- Sinyal dilewati kalau sahamnya **tidak bisa dibeli** keesokan harinya: tidak ada transaksi (misalnya disuspensi), atau seharian terkunci di satu harga lebih dari 5% di atas penutupan (auto reject atas). Uji Sinyal belum menerapkan aturan ini.
+- Sinyal dilewati kalau sahamnya **tidak bisa dibeli** keesokan harinya: tidak ada transaksi (misalnya disuspensi), atau seharian terkunci di satu harga lebih dari 5% di atas penutupan (auto reject atas).
 - Riwayat dibagi dua: dua pertiga hari pertama (periode awal) dan sepertiga terakhir (periode akhir). Rincian per tahun juga ditampilkan.
 - **Batas kebetulan** adalah 2 × galat baku selisih itu. Sinyal di bulan yang sama dihitung sebagai satu kelompok karena saham cenderung bergerak bersama.
 
@@ -282,11 +283,11 @@ Label ini tampil di panel **Fundamental** halaman saham, sebagai kolom dan filte
 
 ## Win rate sinyal per saham
 
-Setiap saham punya **win rate**: dari seluruh riwayat (±5 tahun), setiap kali rating baru berubah menjadi Buy atau Best Buy, apakah posisi untung setelah 20 hari bursa (masuk di open hari berikutnya, setelah biaya 0,4%). Contoh: `52% (25/48)` artinya 25 dari 48 sinyal beli untung. Angka ini dihitung ulang setelah setiap update harian (±4 detik untuk semua saham), dan sekali saat aplikasi start kalau masih kosong.
+Setiap saham punya **win rate**: dari seluruh riwayat (±5 tahun), setiap kali rating baru berubah menjadi Buy atau Best Buy, apakah posisi untung setelah 20 hari bursa (masuk di open hari berikutnya, setelah biaya 0,4%). Sinyal yang tidak bisa dibeli keesokan harinya tidak dihitung, sama seperti di [Uji Sinyal](#uji-sinyal-backtest). Contoh: `52% (25/48)` artinya 25 dari 48 sinyal beli untung. Angka ini dihitung ulang setelah setiap update harian (±4 detik untuk semua saham), dan sekali saat aplikasi start kalau masih kosong.
 
 Win rate tampil di halaman saham dan sebagai kolom di Scanner. Di Scanner juga ada filter **Win rate min (%)** dengan **Minimal sinyal** (default 5), supaya saham dengan 1 dari 1 sinyal tidak lolos sebagai 100%.
 
-**Peringatan:** dalam uji 2022–2024 → 2025–2026, win rate masa lalu **tidak memprediksi** hasil berikutnya. Korelasinya ±0,04. Saham dengan win rate ≥ 60% di 2022–2024 hanya untung 43,6% di 2025–2026, sama dengan rata-rata (43,4%). Penyebabnya, jumlah sinyal per saham terlalu sedikit untuk membedakan kebetulan dari sifat saham. Pakai win rate sebagai informasi riwayat, bukan jaminan.
+**Peringatan:** dalam uji 2022–2024 → 2025–2026 (dilakukan sebelum sinyal yang tidak bisa dibeli dikeluarkan), win rate masa lalu **tidak memprediksi** hasil berikutnya. Korelasinya ±0,04. Saham dengan win rate ≥ 60% di 2022–2024 hanya untung 43,6% di 2025–2026, sama dengan rata-rata (43,4%). Penyebabnya, jumlah sinyal per saham terlalu sedikit untuk membedakan kebetulan dari sifat saham. Pakai win rate sebagai informasi riwayat, bukan jaminan.
 
 **Momentum (kekuatan relatif) sudah diuji, tapi tidak dipakai.** Pada saham likuid 2022–2026, 20% saham dengan kenaikan 3 atau 6 bulan tertinggi justru tertinggal dari rata-rata. Kenaikan 12 bulan hanya unggul di 3 dari 5 tahun, dan sebagian besar keunggulannya datang dari 2025.
 
@@ -335,7 +336,7 @@ Halaman detail saham juga menampilkan dua batas keluar:
 - **Saran stop loss awal = harga penutupan − 2 × ATR(14)**, untuk posisi baru.
 - **Trailing stop = high tertinggi 22 hari − 3 × ATR(22)** (*chandelier exit*), untuk posisi yang sudah berjalan. Batasnya naik mengikuti harga. Watchlist menampilkan trailing stop setiap saham, dan menandainya merah ("di bawah · keluar") kalau harga penutupan sudah di bawahnya.
 
-Backtest menunjukkan trailing stop berguna sebagai **cara keluar**, bukan sebagai sinyal jual. Setelah Best Buy, keluar dengan trailing stop menghasilkan rata-rata +2,02% dibanding +1,52% kalau dijual tetap setelah 20 hari. Rugi terbesar juga turun dari −56,6% menjadi −30,4%. Konsekuensinya, hanya 37% transaksi yang untung (sebelumnya 44%): lebih sering rugi kecil, tapi untung besar dibiarkan berjalan. Sebaliknya, saham yang baru menembus ke bawah trailing stop tidak melemah lebih dari rata-rata. Untuk memilih saham yang dihindari, rating Sell lebih tepat.
+Backtest menunjukkan trailing stop berguna sebagai **cara keluar**, bukan sebagai sinyal jual. Setelah Best Buy, keluar dengan trailing stop menghasilkan rata-rata +2,04% dibanding +1,65% kalau dijual tetap setelah 20 hari. Rugi terbesar juga turun dari −56,6% menjadi −30,4%. Konsekuensinya, hanya 37% transaksi yang untung (sebelumnya 44%): lebih sering rugi kecil, tapi untung besar dibiarkan berjalan. Sebaliknya, saham yang baru menembus ke bawah trailing stop tidak melemah lebih dari rata-rata. Untuk memilih saham yang dihindari, rating Sell lebih tepat.
 
 **Batasan penting:**
 - Peringatan yang membatalkan Best Buy: pergerakan tidak wajar, riwayat volatilitas ekstrem, likuiditas tidak konsisten, harga di bawah Rp100, tanda distribusi, dan tren turun.

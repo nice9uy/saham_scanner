@@ -206,7 +206,7 @@ fn WinRatePanel(w: shared::WinRateDto) -> impl IntoView {
                 <p class="mt-2 text-xs text-brass">{format!("Kurang dari {} sinyal: angka ini belum bermakna.", shared::WinRateDto::MIN_SIGNALS)}</p>
             })}
             <p class="mt-3 text-[11px] leading-relaxed text-muted">
-                "Dari seluruh riwayat (±5 tahun), masuk di open hari berikutnya, setelah biaya 0,4%. Uji 2022–2024 → 2025–2026 menunjukkan win rate masa lalu tidak memprediksi hasil berikutnya (korelasi ±0,04)."
+                "Dari seluruh riwayat (±5 tahun), masuk di open hari berikutnya, setelah biaya 0,4%. Sinyal yang tidak bisa dibeli (disuspensi atau terkunci di auto reject atas) tidak dihitung. Uji 2022–2024 → 2025–2026 menunjukkan win rate masa lalu tidak memprediksi hasil berikutnya (korelasi ±0,04)."
             </p>
         </section>
     }

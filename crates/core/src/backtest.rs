@@ -101,7 +101,6 @@ pub fn win_rates(prices: &DataFrame, market: &MarketRegime) -> Result<HashMap<St
     let df = sorted(prices)?;
     let levels = levels(&df, market)?;
     let cols = columns(&df)?;
-    let open: Vec<f64> = df.column("open")?.f64()?.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
     let buy = |l: Option<SignalLevel>| matches!(l, Some(SignalLevel::Buy | SignalLevel::BestBuy));
     for g in &cols.groups {
         let (mut signals, mut wins, mut sum) = (0u32, 0u32, 0.0);
@@ -109,10 +108,10 @@ pub fn win_rates(prices: &DataFrame, market: &MarketRegime) -> Result<HashMap<St
             if !buy(levels[t]) || buy(levels[t - 1]) {
                 continue;
             }
-            let (entry, exit) = (open[t + 1], cols.close[t + EXIT_HOLD]);
-            if !(entry > 0.0 && exit.is_finite()) {
+            let exit = cols.close[t + EXIT_HOLD];
+            let Some(entry) = cols.entry_after(t).filter(|_| exit.is_finite()) else {
                 continue;
-            }
+            };
             let r = (exit / entry - 1.0) * 100.0;
             signals += 1;
             wins += u32::from(r > COST_PCT);
@@ -168,7 +167,6 @@ impl Backtest {
         let df = sorted(prices)?;
         let levels = levels(&df, &self.market)?;
         let cols = columns(&df)?;
-        let open: Vec<f64> = df.column("open")?.f64()?.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
         let atr_ind = Indicator::Atr { period: TRAIL_DAYS };
         let atr: Vec<f64> = add_indicators(df.clone(), std::slice::from_ref(&atr_ind))?
             .column(&atr_ind.key())?
@@ -191,10 +189,9 @@ impl Backtest {
                         continue;
                     }
                 }
-                let entry = open[t + 1];
-                if !(entry.is_finite() && entry > 0.0) {
+                let Some(entry) = cols.entry_after(t) else {
                     continue;
-                }
+                };
                 let level = levels[t];
                 // Sinyal dihitung saat rating baru berubah menjadi level itu.
                 let fresh = level.is_some() && level != levels[t - 1];
@@ -363,6 +360,46 @@ mod tests {
         assert_eq!((x.signals, x.wins), (1, 1), "satu sinyal Buy baru saat naik lagi, dan untung: {x:?}");
         assert!((x.rate() - f64::from(x.wins) / f64::from(x.signals) * 100.0).abs() < 1e-9);
         assert!(win_rates(&closes(&[]), &MarketRegime::default()).unwrap().is_empty());
+    }
+
+    /// `closes` dengan satu bar WAVE diganti.
+    fn with_bar(prices: &[f64], at: usize, bar: Bar) -> DataFrame {
+        let mut b: Vec<Bar> = prices.iter().map(|&c| [c, c, c, c, 1e6]).collect();
+        b[at] = bar;
+        bars(&[("WAVE", b)])
+    }
+
+    #[test]
+    fn days_that_could_not_be_bought_are_skipped() {
+        let count = |df: DataFrame| {
+            let mut bt = Backtest::new(false, MarketRegime::default());
+            bt.add(&df).unwrap();
+            row(&bt.finish(), None).stats[0].count
+        };
+        let flat = vec![100.0; 300];
+        let all = count(with_bar(&flat, 250, [100.0, 100.0, 100.0, 100.0, 1e6]));
+        assert_eq!(count(with_bar(&flat, 250, [100.0, 100.0, 100.0, 100.0, 0.0])), all - 1, "tidak ada transaksi");
+        assert_eq!(count(with_bar(&flat, 250, [110.0, 110.0, 110.0, 110.0, 1e6])), all - 1, "terkunci di batas atas");
+        assert_eq!(count(with_bar(&flat, 250, [110.0, 110.0, 105.0, 108.0, 1e6])), all, "masih diperdagangkan");
+    }
+
+    #[test]
+    fn win_rates_skip_signals_that_could_not_be_bought() {
+        // Sama seperti `win_rates_count_fresh_buy_signals`: tepat satu sinyal beli.
+        let mut p: Vec<f64> = (0..260).map(|i| 1000.0 * 1.004f64.powi(i)).collect();
+        let top = *p.last().unwrap();
+        p.extend((1..60).map(|i| top * 0.99f64.powi(i)));
+        let bottom = *p.last().unwrap();
+        p.extend((1..120).map(|i| bottom * 1.01f64.powi(i)));
+        let market = MarketRegime::default();
+        let levels = levels(&closes(&[("WAVE", p.clone())]), &market).unwrap();
+        let buy = |l: Option<SignalLevel>| matches!(l, Some(SignalLevel::Buy | SignalLevel::BestBuy));
+        let t = (WARMUP..p.len()).find(|&t| buy(levels[t]) && !buy(levels[t - 1])).unwrap();
+
+        let c = p[t + 1];
+        assert_eq!(win_rates(&with_bar(&p, t + 1, [c, c, c, c, 1e6]), &market).unwrap()["WAVE"].signals, 1);
+        let halted = win_rates(&with_bar(&p, t + 1, [c, c, c, c, 0.0]), &market).unwrap();
+        assert!(!halted.contains_key("WAVE"), "tidak ada transaksi: {halted:?}");
     }
 
     #[test]

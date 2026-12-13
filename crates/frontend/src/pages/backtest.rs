@@ -182,6 +182,7 @@ fn Report(d: BacktestDto, horizon: ReadSignal<usize>, set_horizon: WriteSignal<u
             <ul class="list-disc space-y-1.5 pl-5">
                 <li>"Sinyal dihitung pada hari rating sebuah saham baru berubah menjadi level itu. Posisi dianggap dibeli di harga pembukaan hari berikutnya (sinyal baru diketahui setelah penutupan), lalu dijual di penutupan hari ke-5, 10, atau 20 setelah sinyal."</li>
                 <li>"Pembanding adalah semua hari bursa pada saham yang sama. Sinyal baru berguna kalau hasilnya jelas lebih baik daripada pembanding; tingkat untung yang rendah wajar karena kebanyakan saham bergerak turun-naik tanpa arah."</li>
+                <li>"Hari ketika saham tidak bisa dibeli dilewati, untuk sinyal maupun pembanding: tidak ada transaksi keesokan harinya (misalnya disuspensi), atau terkunci di batas auto reject atas sepanjang hari."</li>
                 <li>"Rata-rata bisa terangkat oleh sedikit saham yang melonjak; median menunjukkan hasil yang lebih umum."</li>
                 <li>"200 hari pertama setiap saham dilewati supaya semua indikator sudah lengkap. Saham yang sudah tidak aktif ikut dihitung."</li>
                 <li>"Hasil masa lalu tidak menjamin hasil ke depan."</li>
