@@ -11,6 +11,7 @@ use crate::format;
 const MAX_SHARE_OF_VOLUME: f64 = 0.05;
 /// Di ponsel form berada di bawah tabel, jadi tombol "Jual" menggulir ke sini.
 const FORM_ID: &str = "catat-transaksi";
+const TRADE_LIST_ID: &str = "daftar-transaksi";
 const CAPITAL_KEY: &str = "portofolio.modal";
 const RISK_KEY: &str = "portofolio.risiko";
 
@@ -83,14 +84,48 @@ pub fn Portfolio() -> impl IntoView {
     // Harga, trailing stop, dan untung/rugi ikut diperbarui setiap ada data harga baru.
     on_data_change(move || data.refetch());
     let form = Form::new(use_query_map().get_untracked().get("ticker").unwrap_or_default().trim().to_uppercase());
+    // Daftar transaksi beli atau jual yang sedang dibuka dari tombol di header.
+    let shown = RwSignal::new(None::<TradeSide>);
+    let count = move |side: TradeSide| match data.get() {
+        Some(Ok(d)) => d.trades.iter().filter(|t| t.side == side).count(),
+        _ => 0,
+    };
+    let list_button = move |side: TradeSide, label: &'static str| {
+        view! {
+            <button
+                class="btn aria-pressed:border-brass aria-pressed:text-brass"
+                aria-pressed=move || (shown.get() == Some(side)).to_string()
+                aria-controls=TRADE_LIST_ID
+                on:click=move |_| shown.update(|s| *s = if *s == Some(side) { None } else { Some(side) })
+            >
+                {label} " " <span class="num text-muted">{move || format!("({})", count(side))}</span>
+            </button>
+        }
+    };
 
     view! {
         <PageHeader eyebrow="Hanya terlihat oleh akun ini" title="Portofolio">
             <button class="btn-primary xl:hidden" on:click=move |_| show_form()>"Catat transaksi"</button>
+            {list_button(TradeSide::Buy, "Sudah dibeli")}
+            {list_button(TradeSide::Sell, "Sudah dijual")}
             <a href="/backtest" class="btn">"Hasil uji trailing stop"</a>
         </PageHeader>
         <div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
             <div class="min-w-0 space-y-6">
+                <div id=TRADE_LIST_ID>
+                    {move || {
+                        let side = shown.get()?;
+                        let Some(Ok(d)) = data.get() else { return None };
+                        let trades: Vec<TradeDto> = d.trades.into_iter().filter(|t| t.side == side).collect();
+                        let (title, empty) = match side {
+                            TradeSide::Buy => ("Saham yang sudah dibeli", "Belum ada pembelian yang dicatat."),
+                            TradeSide::Sell => ("Saham yang sudah dijual", "Belum ada penjualan yang dicatat."),
+                        };
+                        Some(view! {
+                            <Trades trades=trades data=data title=title empty=empty on_close=Callback::new(move |()| shown.set(None)) />
+                        })
+                    }}
+                </div>
                 {move || match data.get() {
                     None => view! { <Skeleton class="h-96" /> }.into_any(),
                     Some(Err(e)) => view! { <ErrorNote message=e.message /> }.into_any(),
@@ -130,7 +165,7 @@ fn Report(d: PortfolioDto, form: Form, data: LocalResource<Res<PortfolioDto>>) -
         } else {
             view! { <Positions positions=d.positions form=form /> }.into_any()
         }}
-        <Trades trades=d.trades data=data />
+        <Trades trades=d.trades data=data title="Riwayat transaksi" empty="Belum ada transaksi." />
         <HowToRead />
     }
 }
@@ -246,15 +281,29 @@ fn Positions(positions: Vec<PositionDto>, form: Form) -> impl IntoView {
     }
 }
 
+/// Tabel transaksi dengan tombol hapus. `on_close` menampilkan tombol Tutup di judul.
 #[component]
-fn Trades(trades: Vec<TradeDto>, data: LocalResource<Res<PortfolioDto>>) -> impl IntoView {
+fn Trades(
+    trades: Vec<TradeDto>,
+    data: LocalResource<Res<PortfolioDto>>,
+    title: &'static str,
+    empty: &'static str,
+    #[prop(optional)] on_close: Option<Callback<()>>,
+) -> impl IntoView {
     let dialogs = use_dialogs();
     let error = RwSignal::new(None::<String>);
+    let is_empty = trades.is_empty();
     view! {
-        <section class="panel overflow-hidden">
-            <h2 class="border-b border-line px-4 py-3 font-display text-lg font-semibold">"Riwayat transaksi"</h2>
+        <section class="panel overflow-hidden" aria-label=title>
+            <div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+                <h2 class="font-display text-lg font-semibold">{title}</h2>
+                {on_close.map(|close| view! {
+                    <button class="text-sm text-muted hover:text-paper" on:click=move |_| close.run(())>"Tutup"</button>
+                })}
+            </div>
             {move || error.get().map(|m| view! { <p role="alert" class="px-4 pt-3 text-sm text-down">{m}</p> })}
-            <div class="overflow-x-auto">
+            {is_empty.then(|| view! { <p class="px-4 py-6 text-center text-sm text-muted">{empty}</p> })}
+            <div class="overflow-x-auto" class:hidden=is_empty>
                 <table class="w-full whitespace-nowrap text-sm">
                     <thead class="border-b border-line text-left">
                         <tr>
