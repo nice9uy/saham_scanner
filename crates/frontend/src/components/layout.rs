@@ -5,23 +5,23 @@ use shared::{MoverDto, UnreadDto};
 
 use crate::{api, format};
 
-const NAV: &[(&str, &str, &str)] = &[
-    ("/", "Pasar", "◎"),
-    ("/scanner", "Scanner", "⌕"),
-    ("/watchlist", "Watchlist", "☆"),
-    ("/portofolio", "Portofolio", "◈"),
-    ("/peringatan", "Peringatan", "⚑"),
-    ("/berita", "Berita", "▤"),
+type Item = (&'static str, &'static str, &'static str);
+
+/// Menu dikelompokkan menurut fungsinya; urutan yang sama dipakai di navigasi bawah ponsel.
+const GROUPS: &[(&str, &[Item])] = &[
+    ("Info pasar", &[("/", "Pasar", "◎"), ("/berita", "Berita", "▤")]),
+    ("Cari saham", &[("/scanner", "Scanner", "⌕"), ("/watchlist", "Watchlist", "☆")]),
+    ("Pribadi", &[("/portofolio", "Portofolio", "◈"), ("/peringatan", "Peringatan", "⚑")]),
+    (
+        "Uji & simulasi",
+        &[("/backtest", "Uji Sinyal", "∿"), ("/strategi", "Uji Strategi", "⚖"), ("/simulasi", "Simulasi Modal", "◔")],
+    ),
+    ("Sistem", &[("/data", "Data", "⇅"), ("/settings", "Settings", "⚙")]),
 ];
 
-/// Menu di bawah garis pemisah.
-const LOWER: &[(&str, &str, &str)] = &[
-    ("/settings", "Settings", "⚙"),
-    ("/backtest", "Uji Sinyal", "∿"),
-    ("/strategi", "Uji Strategi", "⚖"),
-    ("/simulasi", "Simulasi Modal", "◔"),
-    ("/data", "Data", "⇅"),
-];
+fn all_items() -> impl Iterator<Item = &'static Item> {
+    GROUPS.iter().flat_map(|(_, items)| items.iter())
+}
 
 /// Jumlah peringatan yang belum dibaca, untuk tanda di menu. Halaman Peringatan memuat ulang
 /// setelah menandai semuanya dibaca.
@@ -74,44 +74,41 @@ pub fn Shell() -> impl IntoView {
     view! {
         <div class="min-h-screen lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
             <aside class="sticky top-0 hidden h-screen flex-col border-r border-line px-5 py-6 lg:flex">
-                <a href="/" class="mb-10 block">
+                <a href="/" class="mb-7 block">
                     <span class="font-display text-2xl font-bold tracking-tight">"Scanner"</span>
                     <span class="ml-1.5 rounded bg-brass px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink">"IDX"</span>
                 </a>
-                <nav class="flex flex-col gap-1" aria-label="Navigasi utama">
-                    {NAV
+                <nav class="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1" aria-label="Navigasi utama">
+                    {GROUPS
                         .iter()
-                        .map(|(href, label, icon)| {
+                        .map(|(group, items)| {
                             view! {
-                                <A
-                                    href=*href
-                                    exact=true
-                                    attr:class="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-muted transition-colors hover:text-paper aria-[current=page]:bg-raised aria-[current=page]:text-paper"
-                                >
-                                    <span class="w-4 text-center font-mono text-brass" aria-hidden="true">{*icon}</span>
-                                    {*label}
-                                    <UnreadBadge href=*href />
-                                </A>
-                            }
-                        })
-                        .collect_view()}
-                    <hr class="my-3 border-line" />
-                    {LOWER
-                        .iter()
-                        .map(|(href, label, icon)| {
-                            view! {
-                                <A
-                                    href=*href
-                                    attr:class="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-muted transition-colors hover:text-paper aria-[current=page]:bg-raised aria-[current=page]:text-paper"
-                                >
-                                    <span class="w-4 text-center font-mono text-brass" aria-hidden="true">{*icon}</span>
-                                    {*label}
-                                </A>
+                                <div role="group" aria-label=*group>
+                                    <p class="mb-1 px-3 font-mono text-[10px] uppercase tracking-[0.18em] text-muted/70" aria-hidden="true">{*group}</p>
+                                    <div class="flex flex-col gap-0.5">
+                                        {items
+                                            .iter()
+                                            .map(|(href, label, icon)| {
+                                                view! {
+                                                    <A
+                                                        href=*href
+                                                        exact=*href == "/"
+                                                        attr:class="flex items-center gap-3 rounded-md px-3 py-1.5 text-sm text-muted transition-colors hover:text-paper aria-[current=page]:bg-raised aria-[current=page]:text-paper"
+                                                    >
+                                                        <span class="w-4 text-center font-mono text-brass" aria-hidden="true">{*icon}</span>
+                                                        {*label}
+                                                        <UnreadBadge href=*href />
+                                                    </A>
+                                                }
+                                            })
+                                            .collect_view()}
+                                    </div>
+                                </div>
                             }
                         })
                         .collect_view()}
                 </nav>
-                <div class="mt-auto space-y-3">
+                <div class="mt-auto space-y-3 pt-4">
                     {move || user().map(|u| view! {
                         <p class="truncate px-3 text-xs text-muted" title=u.clone()>
                             "Masuk sebagai " <span class="text-paper">{u.clone()}</span>
@@ -143,9 +140,7 @@ pub fn Shell() -> impl IntoView {
                 class="fixed inset-x-0 bottom-0 z-20 flex overflow-x-auto border-t border-line bg-panel/95 backdrop-blur lg:hidden"
                 aria-label="Navigasi"
             >
-                {NAV
-                    .iter()
-                    .chain(LOWER)
+                {all_items()
                     .map(|(href, label, icon)| {
                         view! {
                             <A
