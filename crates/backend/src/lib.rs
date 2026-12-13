@@ -1,5 +1,6 @@
 //! Backend Scanner Saham: REST API Axum di atas PostgreSQL dan `scanner-core`.
 
+pub mod alerts;
 pub mod api;
 pub mod auth;
 pub mod cli;

@@ -27,7 +27,7 @@ const PRICE_TOLERANCE: f64 = 1.5;
 const REF_MAX_DAYS: i64 = 7;
 const MAX_LOTS: i32 = 10_000_000;
 
-async fn load(state: &AppState, user: Option<i64>) -> Result<PortfolioDto, AppError> {
+pub(crate) async fn load(state: &AppState, user: Option<i64>) -> Result<PortfolioDto, AppError> {
     let trades = trades::list(&mut *state.pool.acquire().await?, user).await?;
     if trades.is_empty() {
         return Ok(PortfolioDto::default());

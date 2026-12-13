@@ -17,6 +17,7 @@ Aplikasi web untuk memindai seluruh saham Bursa Efek Indonesia dengan analisa te
 - **Chart interaktif** (TradingView Lightweight Charts): candlestick, volume, overlay indikator, serta panel RSI/MACD/Stochastic/ADX.
 - **Ringkasan pasar:** jumlah saham naik/turun, top gainer/loser, nilai transaksi terbesar, dan running trade di bagian atas layar.
 - **Portofolio pribadi per akun:** catat beli dan jual, hitung jumlah lot sesuai batas rugi, trailing stop sejak tanggal beli, dan perbandingan dengan IHSG (lihat [Portofolio](#portofolio)).
+- **Peringatan setelah update harian:** saham baru di scan yang diikuti, dan posisi Portofolio yang jatuh di bawah trailing stop atau mendapat rating Sell (lihat [Peringatan](#peringatan)).
 - **Watchlist dan scan tersimpan.**
 - **Update data otomatis** setiap Senin–Jumat pukul 17.00 WIB, plus tombol "Update sekarang".
 
@@ -286,6 +287,17 @@ Halaman **Portofolio** mencatat transaksi Anda sendiri. Setiap akun hanya bisa m
 
 Batas rugi bukan jaminan. Saat harga dibuka jauh di bawah stop atau terkunci di auto reject bawah, ruginya bisa lebih besar.
 
+## Peringatan
+
+Halaman **Peringatan** mengumpulkan perubahan penting supaya Anda tidak perlu membuka Scanner dan Portofolio setiap hari. Peringatan hanya tampil di dalam aplikasi; tidak ada pesan yang dikirim ke luar. Menu Peringatan menampilkan jumlah yang belum dibaca.
+
+Pemeriksaan berjalan setelah update data harian selesai, baik terjadwal maupun lewat tombol "Update sekarang". Update intraday tidak memicu peringatan karena candle hari itu belum final.
+
+- **Scan yang diikuti:** scan tersimpan dipakai bersama semua akun, jadi setiap akun mencentang sendiri scan yang ingin diikuti di halaman Peringatan. Setiap update, seluruh hasil scan (bukan hanya jumlah baris yang ditampilkan) dibandingkan dengan hasil update sebelumnya. Saham yang baru masuk menjadi peringatan. Pemeriksaan pertama setelah scan dibuat atau aturannya diubah hanya mencatat hasilnya sebagai pembanding.
+- **Posisi Portofolio:** peringatan muncul saat status posisi memburuk, yaitu penutupan jatuh di bawah trailing stop, atau rating berubah menjadi Sell/Best Sell. Posisi yang tetap buruk tidak diperingatkan ulang; kalau sempat membaik lalu memburuk lagi, peringatan muncul lagi.
+
+Peringatan disimpan 90 hari.
+
 ## Fundamental
 
 Setiap saham diberi label kesehatan fundamental: **Sehat, Cukup, Lemah, Buruk**, atau **Data kurang** kalau data labanya tidak tersedia. Datanya laba per saham 12 bulan terakhir, nilai buku per saham, dividen, dan kapitalisasi pasar dari Yahoo Finance (endpoint quote, 100 saham per request). Data ini diperbarui bersama update harian, dan diambil sekali saat aplikasi start kalau masih kosong.
@@ -394,6 +406,9 @@ Semua endpoint berada di bawah `/api` dan memakai JSON. Respons error berbentuk 
 | `GET /api/portfolio` | Posisi, riwayat transaksi, dan untung/rugi milik akun yang login |
 | `POST /api/portfolio/trades`, `DELETE /api/portfolio/trades/{id}` | Catat atau hapus transaksi; mengembalikan portofolio terbaru |
 | `GET /api/portfolio/plan/{kode}` | Harga dan jarak trailing stop untuk menghitung jumlah lot |
+| `GET /api/alerts`, `GET /api/alerts/unread` | Peringatan milik akun yang login, jumlah yang belum dibaca, dan scan yang diikuti |
+| `POST /api/alerts/read` | Tandai semua peringatan sudah dibaca |
+| `PUT /api/scans/{id}/follow`, `DELETE /api/scans/{id}/follow` | Ikuti atau berhenti mengikuti scan tersimpan |
 | `GET /api/brief` | Ringkasan pasar harian (halaman Berita) |
 | `GET /api/auth/status`, `POST /api/auth/login`, `POST /api/auth/logout` | Status sesi, login, logout (tanpa login) |
 | `GET /api/health` | Server sudah merespons (tanpa login) |

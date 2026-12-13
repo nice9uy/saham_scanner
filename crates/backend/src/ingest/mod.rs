@@ -392,8 +392,13 @@ pub fn trigger(state: &AppState, trigger: &'static str) -> Result<(), AppError> 
         if let Err(e) = refresh_win_rates(&state.pool).await {
             tracing::warn!("win rate gagal dihitung: {e:#}");
         }
-        if let Err(e) = state.cache.reload(&state.pool, state.config.cache_bars).await {
-            tracing::error!("gagal memuat ulang cache: {e:#}");
+        match state.cache.reload(&state.pool, state.config.cache_bars).await {
+            Ok(()) => {
+                if let Err(e) = crate::alerts::check(&state).await {
+                    tracing::warn!("peringatan gagal diperiksa: {e:#}");
+                }
+            }
+            Err(e) => tracing::error!("gagal memuat ulang cache: {e:#}"),
         }
         state.ingest.bump_version();
         drop(guard);

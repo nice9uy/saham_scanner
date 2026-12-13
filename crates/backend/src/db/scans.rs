@@ -37,7 +37,9 @@ pub async fn create(pool: &PgPool, name: &str, rules: &ScanRequest) -> sqlx::Res
 
 pub async fn update(pool: &PgPool, id: i64, name: &str, rules: &ScanRequest) -> sqlx::Result<Option<SavedScanDto>> {
     let row: Option<ScanRow> = sqlx::query_as(
-        "UPDATE saved_scans SET name = $2, rules = $3, updated_at = now() WHERE id = $1
+        "UPDATE saved_scans SET name = $2, rules = $3, updated_at = now(),
+                matches = CASE WHEN rules = $3 THEN matches END
+         WHERE id = $1
          RETURNING id, name, rules, updated_at",
     )
     .bind(id)

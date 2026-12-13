@@ -1,11 +1,12 @@
+mod alerts;
 mod auth;
 pub mod backtest;
 mod brief;
 pub mod chart;
 mod ingest;
 mod market;
-mod portfolio;
-mod scan;
+pub(crate) mod portfolio;
+pub(crate) mod scan;
 mod scans;
 mod server;
 mod simulation;
@@ -37,6 +38,10 @@ pub fn router(state: AppState) -> Router {
         .route("/presets", get(scan::presets))
         .route("/scans", get(scans::list).post(scans::create))
         .route("/scans/{id}", put(scans::update).delete(scans::delete))
+        .route("/scans/{id}/follow", put(alerts::follow).delete(alerts::unfollow))
+        .route("/alerts", get(alerts::list))
+        .route("/alerts/unread", get(alerts::unread))
+        .route("/alerts/read", post(alerts::mark_read))
         .route("/watchlists", get(watchlists::list).post(watchlists::create))
         .route("/watchlists/{id}", axum::routing::delete(watchlists::delete))
         .route("/watchlists/{id}/items/{ticker}", post(watchlists::add).delete(watchlists::remove))

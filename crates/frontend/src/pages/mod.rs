@@ -1,3 +1,4 @@
+pub mod alerts;
 pub mod backtest;
 pub mod dashboard;
 pub mod login;

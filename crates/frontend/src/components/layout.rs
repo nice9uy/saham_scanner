@@ -1,7 +1,7 @@
 use leptos::prelude::*;
 use leptos_router::components::{A, Outlet};
 use leptos_router::hooks::use_navigate;
-use shared::MoverDto;
+use shared::{MoverDto, UnreadDto};
 
 use crate::{api, format};
 
@@ -10,6 +10,7 @@ const NAV: &[(&str, &str, &str)] = &[
     ("/scanner", "Scanner", "⌕"),
     ("/watchlist", "Watchlist", "☆"),
     ("/portofolio", "Portofolio", "◈"),
+    ("/peringatan", "Peringatan", "⚑"),
     ("/berita", "Berita", "▤"),
 ];
 
@@ -22,9 +23,43 @@ const LOWER: &[(&str, &str, &str)] = &[
     ("/data", "Data", "⇅"),
 ];
 
+/// Jumlah peringatan yang belum dibaca, untuk tanda di menu. Halaman Peringatan memuat ulang
+/// setelah menandai semuanya dibaca.
+#[derive(Clone, Copy)]
+pub struct UnreadAlerts(pub LocalResource<api::Res<UnreadDto>>);
+
+const ALERTS: &str = "/peringatan";
+
+/// Angka belum dibaca di samping menu Peringatan.
+#[component]
+fn UnreadBadge(href: &'static str, #[prop(optional)] compact: bool) -> impl IntoView {
+    let unread = use_context::<UnreadAlerts>();
+    let count = move || match unread.and_then(|u| u.0.get()) {
+        Some(Ok(u)) if href == ALERTS && u.unread > 0 => Some(u.unread),
+        _ => None,
+    };
+    move || {
+        count().map(|n| {
+            let text = if n > 99 { "99+".to_string() } else { n.to_string() };
+            let class = if compact {
+                "absolute right-1/2 top-1 translate-x-5 rounded-full bg-down px-1.5 font-mono text-[10px] leading-4 text-ink"
+            } else {
+                "ml-auto rounded-full bg-down px-1.5 font-mono text-[11px] leading-5 text-ink"
+            };
+            view! {
+                <span class=class aria-hidden="true">{text}</span>
+                <span class="sr-only">{format!(" ({n} belum dibaca)")}</span>
+            }
+        })
+    }
+}
+
 #[component]
 pub fn Shell() -> impl IntoView {
     crate::components::ui::provide_dialogs();
+    let unread = LocalResource::new(api::alerts_unread);
+    crate::components::ui::every(60, move || unread.refetch());
+    provide_context(UnreadAlerts(unread));
     let auth = LocalResource::new(api::auth_status);
     let logout = move |_| {
         leptos::task::spawn_local(async move {
@@ -55,6 +90,7 @@ pub fn Shell() -> impl IntoView {
                                 >
                                     <span class="w-4 text-center font-mono text-brass" aria-hidden="true">{*icon}</span>
                                     {*label}
+                                    <UnreadBadge href=*href />
                                 </A>
                             }
                         })
@@ -115,10 +151,11 @@ pub fn Shell() -> impl IntoView {
                             <A
                                 href=*href
                                 exact=true
-                                attr:class="flex min-w-[4.4rem] flex-1 flex-col items-center gap-0.5 py-2.5 text-center text-[11px] text-muted whitespace-nowrap aria-[current=page]:text-brass"
+                                attr:class="relative flex min-w-[4.4rem] flex-1 flex-col items-center gap-0.5 py-2.5 text-center text-[11px] text-muted whitespace-nowrap aria-[current=page]:text-brass"
                             >
                                 <span class="font-mono text-base" aria-hidden="true">{*icon}</span>
                                 {*label}
+                                <UnreadBadge href=*href compact=true />
                             </A>
                         }
                     })

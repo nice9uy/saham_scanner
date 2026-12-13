@@ -689,3 +689,133 @@ async fn portfolio_is_private_to_each_user(pool: PgPool) {
     sqlx::query("DELETE FROM users WHERE id = $1").bind(sessions[1].0).execute(&pool).await.unwrap();
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM trades").fetch_one(&pool).await.unwrap(), 0);
 }
+
+fn close_above(level: f64) -> serde_json::Value {
+    json!({"conditions": [{"left": {"source": {"indicator": {"kind": "close"}}},
+                           "cmp": {"op": "gt"},
+                           "right": {"source": {"constant": level}}}]})
+}
+
+/// Menjalankan update harian lewat jalur yang sama dengan jadwal, lalu menunggu sampai selesai.
+async fn daily_update(state: &backend::AppState) {
+    let before = state.ingest.version();
+    backend::ingest::trigger(state, "manual").unwrap();
+    for _ in 0..200 {
+        if state.ingest.version() > before && state.ingest.progress().is_none() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("update tidak selesai");
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn alerts_report_new_scan_matches_after_daily_update(pool: PgPool) {
+    seed_stock(&pool, "AAAA", "Alpha Tbk", &rising_bars(30, 100.0)).await;
+    seed_stock(&pool, "BBBB", "Beta Tbk", &rising_bars(30, 200.0)).await;
+    // Update berikutnya: AAAA melonjak ke atas 150, BBBB tetap di atasnya.
+    let next = |close: f64| fetched(vec![bars_from((0..31).map(|i| if i == 30 { close } else { 0.0 }))[30].clone()]);
+    let source = FakeSource::default().with("AAAA", next(160.0)).with("BBBB", next(231.0));
+    let state = state(pool, source);
+    state.cache.reload(&state.pool, 300).await.unwrap();
+    let app = TestApp::new(state);
+
+    let (_, scan): (_, SavedScanDto) =
+        app.json(Method::POST, "/api/scans", Some(json!({"name": "Di atas 150", "rules": close_above(150.0)}))).await;
+    assert_eq!(app.request(Method::PUT, &format!("/api/scans/{}/follow", scan.id), None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(app.request(Method::PUT, "/api/scans/9999/follow", None).await.0, StatusCode::NOT_FOUND);
+
+    // Pemeriksaan pertama hanya mencatat hasil sekarang sebagai pembanding.
+    backend::alerts::check(&app.state).await.unwrap();
+    let (status, list): (_, AlertsDto) = app.json(Method::GET, "/api/alerts", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(list.alerts.is_empty(), "{:?}", list.alerts);
+    assert_eq!(list.followed, [scan.id]);
+
+    daily_update(&app.state).await;
+    let (_, list): (_, AlertsDto) = app.json(Method::GET, "/api/alerts", None).await;
+    assert_eq!(list.alerts.len(), 1, "{:?}", list.alerts);
+    let a = &list.alerts[0];
+    assert_eq!((a.kind, a.title.as_str(), a.tickers.clone(), a.read), (AlertKind::Scan, "Di atas 150", vec!["AAAA".to_string()], false));
+    assert_eq!(a.date, day(30).to_string());
+    assert_eq!(list.unread, 1);
+    let (_, unread): (_, UnreadDto) = app.json(Method::GET, "/api/alerts/unread", None).await;
+    assert_eq!(unread.unread, 1);
+
+    // Data yang sama diperiksa lagi: tidak ada peringatan ganda.
+    backend::alerts::check(&app.state).await.unwrap();
+    assert_eq!(app.json::<AlertsDto>(Method::GET, "/api/alerts", None).await.1.alerts.len(), 1);
+
+    // Aturan diubah: hasil barunya jadi pembanding, bukan saham baru.
+    let (status, _) =
+        app.request(Method::PUT, &format!("/api/scans/{}", scan.id), Some(json!({"name": "Semua", "rules": close_gt_zero()}))).await;
+    assert_eq!(status, StatusCode::OK);
+    backend::alerts::check(&app.state).await.unwrap();
+    assert_eq!(app.json::<AlertsDto>(Method::GET, "/api/alerts", None).await.1.alerts.len(), 1);
+
+    assert_eq!(app.request(Method::POST, "/api/alerts/read", None).await.0, StatusCode::NO_CONTENT);
+    let (_, list): (_, AlertsDto) = app.json(Method::GET, "/api/alerts", None).await;
+    assert_eq!((list.unread, list.alerts[0].read), (0, true));
+
+    assert_eq!(app.request(Method::DELETE, &format!("/api/scans/{}/follow", scan.id), None).await.0, StatusCode::NO_CONTENT);
+    assert!(app.json::<AlertsDto>(Method::GET, "/api/alerts", None).await.1.followed.is_empty());
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn alerts_warn_once_when_position_falls_below_stop(pool: PgPool) {
+    let app = app_with_data(pool.clone()).await;
+    let (status, _) = app.request(Method::POST, "/api/portfolio/trades", trade("AAAA", "buy", 5, 10, 105.0)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    backend::alerts::check(&app.state).await.unwrap();
+    assert!(app.json::<AlertsDto>(Method::GET, "/api/alerts", None).await.1.alerts.is_empty(), "posisi masih aman");
+
+    // Harga jatuh jauh di bawah trailing stop.
+    let crash = bars_from((0..31).map(|i| if i == 30 { 60.0 } else { 100.0 + f64::from(i) }));
+    backend::db::prices::upsert_bars(&pool, "AAAA", &crash[30..]).await.unwrap();
+    app.state.cache.reload(&pool, 300).await.unwrap();
+    backend::alerts::check(&app.state).await.unwrap();
+    backend::alerts::check(&app.state).await.unwrap();
+    let (_, list): (_, AlertsDto) = app.json(Method::GET, "/api/alerts", None).await;
+    assert_eq!(list.alerts.len(), 1, "{:?}", list.alerts);
+    let a = &list.alerts[0];
+    assert_eq!((a.kind, a.title.as_str(), a.tickers.clone()), (AlertKind::Exit, "AAAA", vec!["AAAA".to_string()]));
+    assert!(a.message.contains("trailing stop"), "{}", a.message);
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn alerts_and_follows_are_private_to_each_user(pool: PgPool) {
+    let hash = backend::auth::hash_password("rahasia-123").unwrap();
+    seed_stock(&pool, "AAAA", "Alpha Tbk", &rising_bars(30, 100.0)).await;
+    let mut config = backend::config::Config::for_tests("");
+    config.auth_enabled = true;
+    let state = backend::AppState::new(pool.clone(), std::sync::Arc::new(FakeSource::default()), config);
+    state.cache.reload(&pool, 300).await.unwrap();
+    let app = TestApp::new(state);
+    let mut cookies = vec![];
+    for name in ["admin", "budi"] {
+        backend::db::users::create_with_role(&pool, name, &hash, name == "admin").await.unwrap();
+        let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = $1").bind(name).fetch_one(&pool).await.unwrap();
+        let (token, token_hash) = backend::auth::new_token();
+        backend::db::users::create_session(&pool, &token_hash, id, chrono::Utc::now() + chrono::Duration::days(1)).await.unwrap();
+        cookies.push(format!("sid={token}"));
+    }
+    let send = async |method: Method, uri: &str, who: usize, body: Option<serde_json::Value>| {
+        let req = Request::builder().method(method).uri(uri).header(header::COOKIE, &cookies[who]).header(header::CONTENT_TYPE, "application/json");
+        app.send(req.body(body.map_or_else(Body::empty, |b| Body::from(b.to_string()))).unwrap()).await
+    };
+    let (_, bytes) = send(Method::POST, "/api/scans", 0, Some(json!({"name": "Di atas 150", "rules": close_above(150.0)}))).await;
+    let scan: SavedScanDto = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(send(Method::PUT, &format!("/api/scans/{}/follow", scan.id), 1, None).await.0, StatusCode::NO_CONTENT);
+    backend::alerts::check(&app.state).await.unwrap();
+
+    backend::db::prices::upsert_bars(&pool, "AAAA", &bars_from((0..31).map(|i| if i == 30 { 160.0 } else { 0.0 }))[30..]).await.unwrap();
+    app.state.cache.reload(&pool, 300).await.unwrap();
+    backend::alerts::check(&app.state).await.unwrap();
+
+    let alerts = async |who: usize| serde_json::from_slice::<AlertsDto>(&send(Method::GET, "/api/alerts", who, None).await.1).unwrap();
+    assert!(alerts(0).await.alerts.is_empty() && alerts(0).await.followed.is_empty(), "admin tidak mengikuti scan ini");
+    assert_eq!(alerts(1).await.alerts.len(), 1);
+    assert_eq!(send(Method::POST, "/api/alerts/read", 0, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(alerts(1).await.unread, 1, "menandai dibaca hanya untuk akun sendiri");
+    assert_eq!(app.request(Method::GET, "/api/alerts", None).await.0, StatusCode::UNAUTHORIZED);
+}

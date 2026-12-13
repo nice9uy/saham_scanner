@@ -211,6 +211,23 @@ pub async fn delete_scan(id: i64) -> Res<()> {
     unit(Request::delete(&format!("/api/scans/{id}"))).await
 }
 
+pub async fn alerts() -> Res<AlertsDto> {
+    json(Request::get("/api/alerts")).await
+}
+
+pub async fn alerts_unread() -> Res<UnreadDto> {
+    json(Request::get("/api/alerts/unread")).await
+}
+
+pub async fn mark_alerts_read() -> Res<()> {
+    unit(Request::post("/api/alerts/read")).await
+}
+
+pub async fn follow_scan(id: i64, follow: bool) -> Res<()> {
+    let url = format!("/api/scans/{id}/follow");
+    unit(if follow { Request::put(&url) } else { Request::delete(&url) }).await
+}
+
 pub async fn ingest_status() -> Res<IngestStatusDto> {
     json(Request::get("/api/ingest/status")).await
 }
