@@ -179,6 +179,17 @@ async fn fetch_with_retry(
     }
 }
 
+/// Sumber data menyesuaikan seluruh harga lama setelah split, saham bonus, atau dividen. Kalau harga
+/// hari-hari yang tumpang tindih berbeda dari yang tersimpan, riwayat lama sudah tidak cocok. Hari
+/// terakhir dilewati karena isinya bisa berupa harga intraday yang belum final.
+fn history_was_adjusted(stored: &[prices::PriceRow], fetched: &[PriceBar]) -> bool {
+    let differs = |a: f64, b: f64| (a - b).abs() > b.abs() * 1e-3;
+    let Some((_, before_last)) = stored.split_last() else { return false };
+    before_last.iter().any(|s| {
+        fetched.iter().any(|f| f.date == s.date && (differs(s.close, f.close) || differs(s.adj_close, f.adj_close)))
+    })
+}
+
 async fn ingest_one(
     pool: &PgPool,
     source: &dyn PriceSource,
@@ -193,9 +204,16 @@ async fn ingest_one(
             .checked_sub_days(Days::new(u64::from(opts.backfill_years) * 366))
             .unwrap_or(opts.today),
     };
-    let fetched = fetch_with_retry(source, ticker, from, opts.today, &opts.retry_delays)
-        .await
-        .map_err(|e| e.to_string())?;
+    let fetch = |from| fetch_with_retry(source, ticker, from, opts.today, &opts.retry_delays);
+    let mut fetched = fetch(from).await.map_err(|e| e.to_string())?;
+    if last.is_some() {
+        let stored = prices::history(pool, ticker).await.map_err(|e| format!("gagal membaca riwayat: {e}"))?;
+        let overlap = &stored[stored.partition_point(|r| r.date < from)..];
+        if history_was_adjusted(overlap, &fetched.bars) {
+            tracing::info!(%ticker, "harga lama disesuaikan sumber data (split atau dividen), riwayat diambil ulang");
+            fetched = fetch(stored[0].date).await.map_err(|e| e.to_string())?;
+        }
+    }
     prices::upsert_bars(pool, ticker, &fetched.bars).await.map_err(|e| format!("gagal menyimpan: {e}"))?;
     if let Some(name) = &fetched.name {
         stocks::fill_name_if_missing(pool, ticker, name).await.map_err(|e| format!("gagal menyimpan nama: {e}"))?;

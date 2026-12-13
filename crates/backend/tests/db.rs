@@ -3,6 +3,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use backend::db::prices::PriceBar;
 use backend::db::{ingest_runs, prices, stocks};
 use backend::ingest::{self, FetchError, Fetched, IngestHandle, RunOptions};
 use common::*;
@@ -129,4 +130,46 @@ async fn ingest_downloads_newly_listed_stocks(pool: PgPool) {
     let run = ingest::run(&pool, Arc::new(source), &guard, "manual", &opts).await.unwrap();
     assert_eq!((run.status.as_str(), run.ok_count), ("success", 1));
     assert_eq!(prices::history(&pool, "NEWW").await.unwrap().len(), 30);
+}
+
+/// Yahoo menyesuaikan seluruh harga lama setelah split atau dividen, sedangkan update harian hanya
+/// mengambil beberapa hari terakhir. Harga lama di database harus ikut disesuaikan.
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn split_or_dividend_refetches_full_history(pool: PgPool) {
+    let fetched = |bars: Vec<PriceBar>| Ok(Fetched { name: None, bars });
+    let before = bars_from(vec![1000.0; 20]);
+    // Split 1:2 di hari ke-20: semua harga sebelumnya menjadi separuhnya.
+    let after = bars_from(vec![500.0; 21]);
+    // Dividen 5% di hari ke-21: penutupan tetap, adj_close lama turun.
+    let mut dividend = bars_from(vec![500.0; 22]);
+    dividend[..21].iter_mut().for_each(|b| b.adj_close = 475.0);
+    let source = Arc::new(FakeSource::default().with(
+        "AAAA",
+        vec![
+            fetched(before.clone()),
+            fetched(after[15..].to_vec()),
+            fetched(after.clone()),
+            fetched(dividend[16..].to_vec()),
+            fetched(dividend.clone()),
+            fetched(dividend[16..].to_vec()),
+        ],
+    ));
+    seed_stock(&pool, "AAAA", "Alpha Tbk", &[]).await;
+    let update = async |today| {
+        let opts = RunOptions { concurrency: 1, backfill_years: 1, today, retry_delays: vec![] };
+        let guard = IngestHandle::default().try_begin().unwrap();
+        let run = ingest::run(&pool, source.clone(), &guard, "manual", &opts).await.unwrap();
+        assert!(run.failed_tickers.is_empty(), "{run:?}");
+    };
+    let first = async || prices::history(&pool, "AAAA").await.unwrap()[0].clone();
+
+    update(day(19)).await;
+    assert_eq!(first().await.close, 1000.0);
+    update(day(20)).await;
+    assert_eq!(first().await.close, 500.0, "split");
+    update(day(21)).await;
+    assert_eq!((first().await.close, first().await.adj_close), (500.0, 475.0), "dividen");
+
+    // Tanpa perubahan, cukup satu permintaan.
+    update(day(21)).await;
 }
