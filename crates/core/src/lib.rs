@@ -22,8 +22,10 @@ pub mod presets;
 pub mod quality;
 pub mod risk;
 pub mod signal;
+pub mod strategy;
 pub use backtest::Backtest;
 pub use signal::signals;
+pub use strategy::Strategy;
 pub use risk::risk_reports;
 pub use presets::{LIQUID_MIN_VALUE, presets};
 

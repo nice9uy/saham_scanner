@@ -11,6 +11,7 @@ Aplikasi web untuk memindai seluruh saham Bursa Efek Indonesia dengan analisa te
 - **Rating sinyal Best Buy, Buy, Hold, Netral, Sell, Best Sell** untuk setiap saham, dengan skor −100..+100 dan alasannya (lihat [Rating sinyal](#rating-sinyal)). Bisa dipakai sebagai filter scan, dan tampil di Dashboard, Scanner, halaman saham, serta Watchlist.
 - **13 preset strategi:** Best Buy, Best Sell, Golden Cross, RSI Oversold dalam Uptrend, MACD Bullish Cross, Breakout 52 Minggu, Volume Spike, Bollinger Squeeze, Supertrend Flip Bullish, Akumulasi Senyap, Divergensi OBV, Breakout Bervolume, dan Distribusi (waspada).
 - **Peringatan risiko** di hasil scan dan halaman saham, plus saran stop loss berbasis ATR (lihat [Peringatan risiko](#peringatan-risiko)).
+- **Uji Strategi:** uji aturan buatan sendiri pada seluruh riwayat harga, dibandingkan dengan saham lain di hari yang sama (lihat [Uji strategi](#uji-strategi)).
 - **Filter saham:** harga min/maks, nilai transaksi rata-rata 20 hari, sektor, atau hanya saham di watchlist tertentu.
 - **Chart interaktif** (TradingView Lightweight Charts): candlestick, volume, overlay indikator, serta panel RSI/MACD/Stochastic/ADX.
 - **Ringkasan pasar:** jumlah saham naik/turun, top gainer/loser, nilai transaksi terbesar, dan running trade di bagian atas layar.
@@ -232,6 +233,31 @@ Catatan dari pengujian ini:
 - Rating **Sell** paling konsisten: saham yang baru masuk Sell lebih lemah daripada rata-rata di setiap tahun. Rating ini berguna untuk memutuskan saham mana yang dihindari atau dijual.
 - Median hampir selalu negatif: sebagian besar saham turun dalam 20 hari, dan rata-rata positif ditopang segelintir saham yang melonjak. Stop loss tetap penting.
 
+### Uji strategi
+
+Halaman **Uji Strategi** menguji aturan buatan sendiri, dengan penyusun aturan, preset, dan scan tersimpan yang sama seperti di Scanner. Aturan di Scanner bisa langsung dibuka di sini lewat tombol **Uji di riwayat**, dan sebaliknya lewat **Pindai hari ini**.
+
+- Sinyal dihitung pada hari sebuah saham **baru memenuhi** aturan. Cara masuk, lama dipegang (5, 10, atau 20 hari), dan biaya 0,4% sama seperti Uji Sinyal.
+- **Pembanding:** rata-rata semua saham yang lolos filter **pada hari yang sama**. Pasar yang sedang naik mengangkat keduanya, jadi selisihnya menunjukkan kemampuan aturan memilih *saham*.
+- Sinyal dilewati kalau sahamnya **tidak bisa dibeli** keesokan harinya: tidak ada transaksi (misalnya disuspensi), atau seharian terkunci di satu harga lebih dari 5% di atas penutupan (auto reject atas). Uji Sinyal belum menerapkan aturan ini.
+- Riwayat dibagi dua: dua pertiga hari pertama (periode awal) dan sepertiga terakhir (periode akhir). Rincian per tahun juga ditampilkan.
+- **Batas kebetulan** adalah 2 × galat baku selisih itu. Sinyal di bulan yang sama dihitung sebagai satu kelompok karena saham cenderung bergerak bersama.
+
+| Kesimpulan | Syarat |
+|---|---|
+| Terbukti memilih saham yang lebih baik | Selisih di atas batas kebetulan, dan positif di kedua periode |
+| Belum terbukti | Selisih positif, tapi syarat di atas tidak terpenuhi |
+| Tidak lebih baik daripada saham lain | Selisih nol atau negatif |
+| Tanda untuk menghindar | Selisih negatif melebihi batas kebetulan, dan negatif di kedua periode |
+| Sinyal terlalu sedikit | Kurang dari 30 sinyal di salah satu periode |
+
+"Terbukti" berarti lebih baik daripada saham lain, belum tentu untung: halaman ini memberi tahu kalau rata-ratanya setelah biaya masih negatif.
+
+Batasannya:
+- Filter fundamental dan win rate tidak bisa dipakai, karena yang tersedia hanya angka terkini.
+- Mengubah-ubah aturan sampai lolos membuat hasilnya menipu. Dari banyak aturan acak, beberapa pasti tampak terbukti karena kebetulan.
+- Saham yang delisting sebelum aplikasi ini dipasang tidak ada di data.
+
 ## Fundamental
 
 Setiap saham diberi label kesehatan fundamental: **Sehat, Cukup, Lemah, Buruk**, atau **Data kurang** kalau data labanya tidak tersedia. Datanya laba per saham 12 bulan terakhir, nilai buku per saham, dividen, dan kapitalisasi pasar dari Yahoo Finance (endpoint quote, 100 saham per request). Data ini diperbarui bersama update harian, dan diambil sekali saat aplikasi start kalau masih kosong.
@@ -335,6 +361,7 @@ Semua endpoint berada di bawah `/api` dan memakai JSON. Respons error berbentuk 
 | `POST/DELETE /api/watchlists/{id}/items/{kode}` | Tambah/hapus saham di watchlist |
 | `GET /api/market/summary` | Ringkasan pasar |
 | `GET /api/backtest?liquid=true` | Uji historis rating sinyal |
+| `POST /api/strategy` | Uji historis aturan scan (body sama dengan `/api/scan`) |
 | `GET /api/brief` | Ringkasan pasar harian (halaman Berita) |
 | `GET /api/auth/status`, `POST /api/auth/login`, `POST /api/auth/logout` | Status sesi, login, logout (tanpa login) |
 | `GET /api/health` | Server sudah merespons (tanpa login) |

@@ -118,12 +118,7 @@ pub fn run_scan_annotated(
     let as_of = latest_date(&sorted)?;
     let df = add_indicators(sorted, &needed)?;
 
-    let conds = req.conditions.iter().map(condition_expr).collect::<Result<Vec<_>, _>>()?;
-    let matched = match req.logic {
-        _ if conds.is_empty() => lit(true),
-        Logic::All => all_horizontal(conds)?,
-        Logic::Any => any_horizontal(conds)?,
-    };
+    let matched = matched_expr(req)?;
     let sort = match &req.sort_by {
         Some(s) => per_ticker(operand_expr(&s.operand, 0))?,
         None => col(AVG_VALUE_COL),
@@ -131,7 +126,7 @@ pub fn run_scan_annotated(
 
     let last = df
         .lazy()
-        .with_column(per_ticker((col("close") * col("volume")).rolling_mean(window(20)))?.alias(AVG_VALUE_COL))
+        .with_column(avg_value_expr()?)
         .with_columns([matched.alias(MATCHED_COL), sort.alias(SORT_COL)])
         .group_by_stable([col("ticker")])
         .agg([all().exclude_cols(["ticker"]).as_expr().last()])
@@ -200,8 +195,23 @@ pub fn run_scan_annotated(
     Ok(ScanResultDto { as_of, total_matched, columns, rows })
 }
 
+/// Semua kondisi `req` di setiap baris (per ticker). Indikatornya harus sudah ada sebagai kolom.
+pub(crate) fn matched_expr(req: &ScanRequest) -> Result<Expr, CoreError> {
+    let conds = req.conditions.iter().map(condition_expr).collect::<Result<Vec<_>, _>>()?;
+    Ok(match req.logic {
+        _ if conds.is_empty() => lit(true),
+        Logic::All => all_horizontal(conds)?,
+        Logic::Any => any_horizontal(conds)?,
+    })
+}
+
+/// Kolom [`AVG_VALUE_COL`].
+pub(crate) fn avg_value_expr() -> Result<Expr, CoreError> {
+    Ok(per_ticker((col("close") * col("volume")).rolling_mean(window(20)))?.alias(AVG_VALUE_COL))
+}
+
 /// Indikator unik dari kondisi dan urutan, sesuai urutan kemunculan.
-fn requested_indicators(req: &ScanRequest) -> Vec<Indicator> {
+pub(crate) fn requested_indicators(req: &ScanRequest) -> Vec<Indicator> {
     let operands = req
         .conditions
         .iter()
@@ -309,6 +319,11 @@ fn passes(u: &Universe, row: &ScanRowDto, meta: Option<&StockMeta>, allowed: Opt
     {
         return false;
     }
+    in_listing(u, meta)
+}
+
+/// Filter sektor dan papan.
+pub(crate) fn in_listing(u: &Universe, meta: Option<&StockMeta>) -> bool {
     let in_list = |list: &[String], value: Option<&String>| {
         list.is_empty() || value.is_some_and(|v| list.iter().any(|x| x.eq_ignore_ascii_case(v)))
     };

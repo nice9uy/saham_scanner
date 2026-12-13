@@ -10,18 +10,16 @@ use crate::error::{ApiResult, AppError};
 
 pub const NO_DATA: &str = "Data belum tersedia, jalankan update data";
 
+/// Isi `universe.watchlist_id`; `None` = tidak dibatasi watchlist.
+pub async fn watchlist_tickers(state: &AppState, req: &ScanRequest) -> Result<Option<HashSet<String>>, AppError> {
+    let Some(id) = req.universe.watchlist_id else { return Ok(None) };
+    let tickers = watchlists::tickers(&state.pool, id).await?;
+    Ok(Some(tickers.ok_or_else(|| AppError::NotFound("Watchlist tidak ditemukan".into()))?.into_iter().collect()))
+}
+
 pub async fn run(State(state): State<AppState>, Json(req): Json<ScanRequest>) -> ApiResult<ScanResultDto> {
     let data = state.cache.snapshot().ok_or_else(|| AppError::Unavailable(NO_DATA.into()))?;
-    let allowed: Option<HashSet<String>> = match req.universe.watchlist_id {
-        Some(id) => Some(
-            watchlists::tickers(&state.pool, id)
-                .await?
-                .ok_or_else(|| AppError::NotFound("Watchlist tidak ditemukan".into()))?
-                .into_iter()
-                .collect(),
-        ),
-        None => None,
-    };
+    let allowed = watchlist_tickers(&state, &req).await?;
     let result = tokio::task::spawn_blocking(move || {
         scanner_core::run_scan_annotated(&data.prices, &data.meta, &req, allowed.as_ref(), Some(&data.annotations))
     })

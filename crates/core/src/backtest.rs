@@ -25,7 +25,7 @@ pub const YEARLY_HORIZON: u32 = 10;
 /// Perkiraan biaya beli (0,15%) + jual (0,25%, termasuk pajak penjualan).
 pub const COST_PCT: f64 = 0.4;
 /// Bar awal tiap saham yang dilewati supaya semua indikator (sampai SMA 200) sudah terisi.
-const WARMUP: usize = 200;
+pub(crate) const WARMUP: usize = 200;
 const LIQUID_DAYS: usize = 20;
 /// Cara keluar "pegang tetap" memakai horizon ini; trailing stop dibatasi `TRAIL_MAX_DAYS`.
 const EXIT_HOLD: usize = 20;
@@ -39,7 +39,7 @@ fn is_sell(key: Key) -> bool {
     matches!(key, Some(SignalLevel::Sell | SignalLevel::BestSell))
 }
 
-fn year_of(days_since_epoch: i32) -> i32 {
+pub(crate) fn year_of(days_since_epoch: i32) -> i32 {
     NaiveDate::from_num_days_from_ce_opt(days_since_epoch + 719_163).map_or(0, |d| d.year())
 }
 

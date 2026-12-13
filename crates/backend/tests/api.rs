@@ -240,6 +240,38 @@ async fn backtest_is_recomputed_after_startup_fetches_ihsg(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn strategy_tests_scanner_rules_on_history(pool: PgPool) {
+    let app = app_with_data(pool.clone()).await;
+    let run = |body: serde_json::Value| app.request(Method::POST, "/api/strategy", Some(body));
+    assert_eq!(run(close_gt_zero()).await.0, StatusCode::SERVICE_UNAVAILABLE, "30 bar terlalu pendek");
+
+    // UPUP melewati 2.230 sekali, di hari ke-231; FLAT tidak pernah.
+    seed_stock(&pool, "UPUP", "Up Tbk", &rising_bars(260, 2000.0)).await;
+    seed_stock(&pool, "FLAT", "Flat Tbk", &bars_from(vec![1000.0; 260])).await;
+    let mut rule = close_gt_zero();
+    rule["conditions"][0]["right"]["source"]["constant"] = json!(2230.0);
+    let (status, body) = run(rule.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let d: StrategyDto = serde_json::from_slice(&body).unwrap();
+    assert_eq!((d.tickers, d.all[0].stats.count), (2, 1));
+    assert!(d.all[0].edge.unwrap() > 0.0);
+
+    // Watchlist berisi FLAT saja: tidak ada sinyal. Watchlist yang tidak ada: 404.
+    let (_, w): (_, WatchlistDto) = app.json(Method::POST, "/api/watchlists", Some(json!({"name": "Datar"}))).await;
+    app.request(Method::POST, &format!("/api/watchlists/{}/items/FLAT", w.id), None).await;
+    rule["universe"] = json!({"watchlist_id": w.id});
+    let d: StrategyDto = serde_json::from_slice(&run(rule.clone()).await.1).unwrap();
+    assert_eq!((d.tickers, d.all[0].stats.count), (1, 0));
+    rule["universe"] = json!({"watchlist_id": 999});
+    assert_eq!(run(rule.clone()).await.0, StatusCode::NOT_FOUND);
+
+    rule["universe"] = json!({"quality": ["healthy"]});
+    let (status, body) = run(rule).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&body).contains("fundamental"));
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
 async fn brief_summarizes_market(pool: PgPool) {
     let app = TestApp::new(state(pool.clone(), FakeSource::default()));
     let (status, _) = app.request(Method::GET, "/api/brief", None).await;

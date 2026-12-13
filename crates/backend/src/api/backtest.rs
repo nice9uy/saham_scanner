@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Query, State};
+use polars::prelude::DataFrame;
 use scanner_core::{Backtest, CoreError};
 use serde::Deserialize;
 use shared::BacktestDto;
@@ -33,20 +34,27 @@ pub struct Params {
     liquid: Option<bool>,
 }
 
-async fn compute(state: &AppState, liquid_only: bool) -> Result<BacktestDto, AppError> {
-    let started = std::time::Instant::now();
-    let tickers = prices::tickers_with_prices(&state.pool).await?;
-    let market = crate::db::index_prices::market_regime(&state.pool).await?;
-    let mut bt = Backtest::new(liquid_only, market);
-    for batch in tickers.chunks(BATCH) {
+/// Memberi makan `acc` dengan seluruh riwayat harga, `BATCH` ticker sekaligus.
+pub async fn over_history<A: Send + 'static>(
+    state: &AppState,
+    mut acc: A,
+    add: fn(&mut A, &DataFrame) -> Result<(), CoreError>,
+) -> Result<A, AppError> {
+    for batch in prices::tickers_with_prices(&state.pool).await?.chunks(BATCH) {
         let rows = prices::history_many(&state.pool, batch).await?;
-        bt = tokio::task::spawn_blocking(move || -> Result<Backtest, CoreError> {
-            bt.add(&prices_frame(&rows)?)?;
-            Ok(bt)
+        acc = tokio::task::spawn_blocking(move || -> Result<A, CoreError> {
+            add(&mut acc, &prices_frame(&rows)?)?;
+            Ok(acc)
         })
         .await??;
     }
-    let dto = bt.finish();
+    Ok(acc)
+}
+
+async fn compute(state: &AppState, liquid_only: bool) -> Result<BacktestDto, AppError> {
+    let started = std::time::Instant::now();
+    let market = crate::db::index_prices::market_regime(&state.pool).await?;
+    let dto = over_history(state, Backtest::new(liquid_only, market), Backtest::add).await?.finish();
     tracing::info!(saham = dto.tickers, likuid = liquid_only, detik = started.elapsed().as_secs(), "backtest selesai");
     Ok(dto)
 }

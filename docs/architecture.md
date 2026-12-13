@@ -33,7 +33,7 @@ graph LR
 | `./prod.sh stop` | `podman compose down` (volume data tetap) |
 | `./prod.sh status` · `logs` | `podman compose ps` · `podman logs -f scanner-saham-app` |
 | `scripts/db.sh start\|stop\|status\|psql` | hanya service `db` (untuk dev dan test); mengganti container lama hasil `podman run` tanpa menyentuh data |
-| `DATABASE_URL=postgres://scanner:scanner@localhost:5440/scanner cargo test` | semua test (114) |
+| `DATABASE_URL=postgres://scanner:scanner@localhost:5440/scanner cargo test` | semua test (126) |
 
 Catatan: podman-compose 1.3 tidak mengisi `${VAR:-default}` yang default-nya kosong atau mengandung titik dua, jadi `prod.sh` meng-export semua variabel compose beserta default-nya. Backend juga menganggap variabel kosong sebagai tidak di-set.
 
@@ -97,6 +97,7 @@ graph TD
 | `crates/core/src/brief.rs` | `brief(BriefInput)` → `BriefDto`: ringkasan harian berbentuk tulisan (kondisi pasar, sektor, peluang beli, hindari/jual, waspada, watchlist) dari harga, `Annotations`, IHSG; endpoint `GET /brief` di `api/brief.rs`, halaman `pages/news.rs` |
 | `crates/core/src/market.rs` | `MarketRegime`: IHSG di atas SMA 50 per tanggal (`strong_at` memakai hari bursa terakhir); dipakai `Annotations::compute` dan backtest untuk membatalkan Best Buy saat pasar lemah |
 | `crates/core/src/backtest.rs` | `Backtest` (`add` per kelompok saham, `finish` → `BacktestDto`): rating setiap hari historis, masuk di open besok, hasil 5/10/20 hari vs pembanding semua hari, rincian per tahun, perbandingan cara keluar setelah Best Buy (`trail_exit`) |
+| `crates/core/src/strategy.rs` | `Strategy` (`add` per kelompok saham, `finish` → `StrategyDto`): menguji `ScanRequest` pada setiap hari historis memakai ekspresi yang sama dengan `run_scan` (`engine::matched_expr`), pembanding = semua saham yang lolos filter di hari yang sama, hari masuk yang tidak bisa dibeli dilewati (volume 0 atau `LOCKED_UP`), dua periode + per tahun, `margin` (2 × galat baku, dikelompokkan per bulan), `verdict` |
 | `crates/core/src/risk.rs` | `risk_reports` / `flag_codes` (per baris, untuk backtest): trailing stop chandelier (`TRAIL_DAYS` 22, `TRAIL_ATR_MULT` 3) + peringatan risiko (pergerakan tidak wajar, riwayat volatilitas ekstrem 60 hari, likuiditas tidak konsisten, kurang likuid, harga < Rp100, distribusi, tren turun, jenuh beli) + stop loss 2 × ATR(14) |
 | `crates/core/src/{stats,summary,frame}.rs` | `stock_stats`, `market_summary`, pembaca kolom per ticker |
 | `crates/backend/src/lib.rs` | `AppState`, `MIGRATOR`, `seed_if_empty`, `run` |
@@ -117,15 +118,17 @@ graph TD
     main["main.rs (Router)"] --> shell["components/layout.rs: Shell, Tape (running trade), StockSearch"]
     main --> dash["pages/dashboard.rs: /"]
     main --> scan["pages/scanner.rs: /scanner"]
+    main --> strat["pages/strategy.rs: /strategi"]
     main --> stock["pages/stock.rs: /stock/:ticker"]
     main --> wl["pages/watchlist.rs: /watchlist"]
     main --> data["pages/data.rs: /data"]
-    scan --> builder["scanner/builder.rs: ConditionRow, OperandEditor"]
+    scan & strat --> form["scanner/form.rs: ScanState, RuleForm, SavedScans"]
+    form --> builder["scanner/builder.rs: ConditionRow, OperandEditor"]
     builder --> catalog["scanner/catalog.rs: KINDS, build, decompose"]
     stock --> chart["components/chart.rs: PriceChart"]
     chart -->|wasm-bindgen| chartjs["public/chart.js: ScannerChart.render"]
     chartjs --> lwc[(vendor/lightweight-charts.js)]
-    dash & scan & stock & wl & data & shell --> api["api.rs (gloo-net)"]
+    dash & scan & strat & stock & wl & data & shell --> api["api.rs (gloo-net)"]
     api -->|/api| backend[(backend)]
 ```
 
@@ -137,7 +140,8 @@ graph TD
 | `crates/frontend/src/format.rs` | angka gaya Indonesia, Rupiah ringkas (rb/jt/M/T), tanggal, `short_name` |
 | `crates/frontend/src/scanner/catalog.rs` | 32 jenis indikator untuk UI ↔ `shared::Indicator` |
 | `crates/frontend/src/scanner/builder.rs` | penyusun kondisi berbentuk kalimat; parameter disimpan saat `change` agar fokus tidak hilang |
-| `crates/frontend/src/pages/*.rs` | lima halaman; state scanner bisa di-bookmark lewat `?q=<json>`, `?preset=<id>`, `?watchlist=<id>` |
+| `crates/frontend/src/scanner/form.rs` | penyusun aturan bersama untuk Scanner dan Uji Strategi; `historical` mematikan filter fundamental/win rate; `rule_url` membuat tautan `?q=` |
+| `crates/frontend/src/pages/*.rs` | satu file per halaman; aturan di Scanner dan Uji Strategi bisa di-bookmark lewat `?q=<json>`, `?preset=<id>`, `?watchlist=<id>` |
 | `crates/frontend/public/chart.js` | candlestick + volume + overlay di panel harga; RSI/MACD/Stoch/ADX di panel bawah (stretch factor 3:1) |
 
 ## REST API (`/api`)
@@ -149,7 +153,8 @@ graph TD
 | `GET/POST /scans` · `PUT/DELETE /scans/{id}` | `api/scans.rs` |
 | `GET/POST /watchlists` · `DELETE /watchlists/{id}` · `POST/DELETE /watchlists/{id}/items/{ticker}` | `api/watchlists.rs` |
 | `GET /market/summary` | `api/market.rs` |
-| `GET /backtest?liquid=` | `api/backtest.rs` (`BacktestCache`, dihitung ulang saat `IngestHandle::version` berubah; data dimuat 100 ticker sekaligus via `db::prices::history_many`) |
+| `GET /backtest?liquid=` | `api/backtest.rs` (`BacktestCache`, dihitung ulang saat `IngestHandle::version` berubah; data dimuat 100 ticker sekaligus lewat `over_history`) |
+| `POST /strategy` | `api/strategy.rs` (body `ScanRequest`; satu perhitungan pada satu waktu, tidak disimpan; 400 untuk filter fundamental/win rate) |
 | `POST /ingest/run` (202 / 409) · `GET /ingest/status` | `api/ingest.rs` |
 
 ## Alur update data

@@ -77,6 +77,11 @@ pub async fn backtest(liquid: bool) -> Res<BacktestDto> {
     json(Request::get(&format!("/api/backtest?liquid={liquid}"))).await
 }
 
+/// Membaca seluruh riwayat harga, jadi bisa memakan belasan detik.
+pub async fn strategy(req: &ScanRequest) -> Res<StrategyDto> {
+    json_body(Request::post("/api/strategy"), req).await
+}
+
 pub async fn auth_status() -> Res<AuthStatusDto> {
     json(Request::get("/api/auth/status")).await
 }

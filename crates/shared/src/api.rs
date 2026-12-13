@@ -259,6 +259,60 @@ pub struct BacktestExitDto {
     pub avg_days: Option<f64>,
 }
 
+/// Kesimpulan uji strategi untuk satu horizon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrategyVerdict {
+    /// Sinyal terlalu sedikit di salah satu periode.
+    TooFew,
+    /// Lebih baik daripada saham lain di kedua periode, dan selisihnya melebihi batas kebetulan.
+    Works,
+    /// Sedikit lebih baik, tapi bisa jadi kebetulan.
+    Unproven,
+    /// Tidak lebih baik daripada saham lain.
+    NoEdge,
+    /// Lebih lemah daripada saham lain di kedua periode: tanda untuk menghindar.
+    Avoid,
+}
+
+/// Hasil sinyal satu periode untuk satu horizon. Angka dalam persen.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StrategyStatsDto {
+    pub stats: BacktestStatsDto,
+    /// Rata-rata semua saham yang lolos filter pada hari-hari sinyal yang sama.
+    pub same_day: Option<f64>,
+    /// `stats.avg − same_day`: kemampuan memilih saham, terlepas dari arah pasar.
+    pub edge: Option<f64>,
+    /// Batas kebetulan `edge` (2 × galat baku, dihitung per bulan karena sinyal di bulan yang
+    /// sama saling terkait). `None` kalau sinyal hanya ada di satu bulan.
+    pub margin: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StrategyYearDto {
+    pub year: i32,
+    pub stats: Vec<StrategyStatsDto>,
+}
+
+/// Hasil uji historis aturan Scanner. Setiap `Vec` berisi satu entri per `horizons`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StrategyDto {
+    pub from: String,
+    pub to: String,
+    /// Hari pertama periode akhir.
+    pub split: String,
+    /// Saham yang lolos filter minimal satu hari.
+    pub tickers: usize,
+    pub cost_pct: f64,
+    pub horizons: Vec<u32>,
+    pub verdicts: Vec<StrategyVerdict>,
+    pub all: Vec<StrategyStatsDto>,
+    /// Dua pertiga awal dan sepertiga akhir hari bursa.
+    pub early: Vec<StrategyStatsDto>,
+    pub late: Vec<StrategyStatsDto>,
+    pub yearly: Vec<StrategyYearDto>,
+}
+
 /// Ringkasan pasar harian dalam bentuk tulisan, disusun dari data aplikasi.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BriefDto {

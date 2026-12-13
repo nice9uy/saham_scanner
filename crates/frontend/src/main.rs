@@ -11,7 +11,7 @@ use leptos_router::path;
 use components::layout::Shell;
 use pages::{
     backtest::Backtest, dashboard::Dashboard, data::Data, login::Login, news::News, scanner::Scanner, settings::Settings,
-    stock::Stock, watchlist::Watchlist,
+    stock::Stock, strategy::StrategyTest, watchlist::Watchlist,
 };
 
 #[component]
@@ -38,6 +38,7 @@ fn App() -> impl IntoView {
                     <Route path=path!("/stock/:ticker") view=Stock />
                     <Route path=path!("/watchlist") view=Watchlist />
                     <Route path=path!("/backtest") view=Backtest />
+                    <Route path=path!("/strategi") view=StrategyTest />
                     <Route path=path!("/data") view=Data />
                     <Route path=path!("/berita") view=News />
                     <Route path=path!("/settings") view=Settings />

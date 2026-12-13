@@ -7,6 +7,7 @@ mod market;
 mod scan;
 mod scans;
 mod server;
+mod strategy;
 mod users;
 mod stocks;
 mod watchlists;
@@ -39,6 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/watchlists/{id}/items/{ticker}", post(watchlists::add).delete(watchlists::remove))
         .route("/market/summary", get(market::summary))
         .route("/backtest", get(backtest::run))
+        .route("/strategy", post(strategy::run))
         .route("/brief", get(brief::get))
         .route("/server", get(server::get))
         .route("/ingest/run", post(ingest::run))
