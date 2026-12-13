@@ -12,6 +12,7 @@ Aplikasi web untuk memindai seluruh saham Bursa Efek Indonesia dengan analisa te
 - **13 preset strategi:** Best Buy, Best Sell, Golden Cross, RSI Oversold dalam Uptrend, MACD Bullish Cross, Breakout 52 Minggu, Volume Spike, Bollinger Squeeze, Supertrend Flip Bullish, Akumulasi Senyap, Divergensi OBV, Breakout Bervolume, dan Distribusi (waspada).
 - **Peringatan risiko** di hasil scan dan halaman saham, plus saran stop loss berbasis ATR (lihat [Peringatan risiko](#peringatan-risiko)).
 - **Uji Strategi:** uji aturan buatan sendiri pada seluruh riwayat harga, dibandingkan dengan saham lain di hari yang sama (lihat [Uji strategi](#uji-strategi)).
+- **Simulasi Modal:** jalankan aturan yang sama dengan modal dan jumlah posisi terbatas, lalu lihat nilai modal dari waktu ke waktu, penurunan terdalam, dan perbandingannya dengan IHSG (lihat [Simulasi modal](#simulasi-modal)).
 - **Filter saham:** harga min/maks, nilai transaksi rata-rata 20 hari, sektor, atau hanya saham di watchlist tertentu.
 - **Chart interaktif** (TradingView Lightweight Charts): candlestick, volume, overlay indikator, serta panel RSI/MACD/Stochastic/ADX.
 - **Ringkasan pasar:** jumlah saham naik/turun, top gainer/loser, nilai transaksi terbesar, dan running trade di bagian atas layar.
@@ -260,6 +261,18 @@ Batasannya:
 - Mengubah-ubah aturan sampai lolos membuat hasilnya menipu. Dari banyak aturan acak, beberapa pasti tampak terbukti karena kebetulan.
 - Saham yang delisting sebelum aplikasi ini dipasang tidak ada di data.
 
+### Simulasi modal
+
+Uji Strategi menghitung rata-rata per sinyal, seolah setiap sinyal bisa dibeli. Halaman **Simulasi Modal** menjalankan aturan yang sama hari demi hari dengan uang yang terbatas. Aturan di Uji Strategi bisa langsung dibuka di sini lewat tombol **Simulasikan modal**.
+
+- Isi modal awal, jumlah posisi yang boleh dipegang bersamaan (1–20), dan cara jual: trailing stop (high tertinggi sejak beli − 3 × ATR 22, paling lama 60 hari) atau setelah 5, 10, atau 20 hari.
+- Sinyal dibeli di open hari berikutnya dalam lot penuh. Tiap posisi memakai nilai modal kemarin dibagi jumlah posisi. Biaya beli 0,15% dan jual 0,25% dihitung; dividen tidak.
+- Sinyal dilewati kalau semua posisi terisi, saham itu sedang dipegang, uangnya tidak cukup untuk satu lot, atau sahamnya tidak bisa dibeli (sama seperti Uji Strategi). Kalau sinyal lebih banyak daripada posisi kosong, saham dengan nilai transaksi terbesar didahulukan.
+- Hasilnya: nilai modal dari waktu ke waktu dibanding IHSG, hasil total dan per tahun, penurunan terdalam beserta lama pulihnya, serta semua transaksi.
+- **Faktor kebetulan:** pada aturan yang sering memberi sinyal, sebagian besar sinyal terlewat, sehingga hasil sangat bergantung pada sinyal mana yang diambil. Simulasi diulang 200 kali dengan urutan acak untuk sinyal di hari yang sama, lalu rentang hasilnya ditampilkan. Kalau rentangnya lebar, jangan berpegang pada satu angka.
+
+Harga dianggap terisi penuh di pembukaan; untuk saham yang sepi, transaksi besar bisa menggeser harga.
+
 ## Portofolio
 
 Halaman **Portofolio** mencatat transaksi Anda sendiri. Setiap akun hanya bisa melihat dan mengubah transaksinya sendiri, termasuk superuser. Transaksi dicatat manual; aplikasi tidak terhubung ke broker.
@@ -377,6 +390,7 @@ Semua endpoint berada di bawah `/api` dan memakai JSON. Respons error berbentuk 
 | `GET /api/market/summary` | Ringkasan pasar |
 | `GET /api/backtest?liquid=true` | Uji historis rating sinyal |
 | `POST /api/strategy` | Uji historis aturan scan (body sama dengan `/api/scan`) |
+| `POST /api/simulation` | Simulasi modal: `{rules, capital, max_positions, exit: {kind: "hold", days} \| {kind: "trailing"}}` |
 | `GET /api/portfolio` | Posisi, riwayat transaksi, dan untung/rugi milik akun yang login |
 | `POST /api/portfolio/trades`, `DELETE /api/portfolio/trades/{id}` | Catat atau hapus transaksi; mengembalikan portofolio terbaru |
 | `GET /api/portfolio/plan/{kode}` | Harga dan jarak trailing stop untuk menghitung jumlah lot |

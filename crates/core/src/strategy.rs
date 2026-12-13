@@ -5,6 +5,7 @@
 //! hari", cara ini memisahkan kemampuan memilih saham dari pasar yang sedang naik.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
 use chrono::{Datelike, NaiveDate};
 use polars::prelude::*;
@@ -12,7 +13,7 @@ use shared::{ScanRequest, StrategyDto, StrategyStatsDto, StrategyVerdict, Strate
 
 use crate::backtest::{COST_PCT, HORIZONS, WARMUP, levels, stats, year_of};
 use crate::engine::{AVG_VALUE_COL, avg_value_expr, in_listing, matched_expr, requested_indicators};
-use crate::frame::{columns, sorted};
+use crate::frame::{Columns, columns, sorted};
 use crate::indicators::add_indicators;
 use crate::{CoreError, MarketRegime, StockMeta, format_day, validate};
 
@@ -24,19 +25,30 @@ const N: usize = HORIZONS.len();
 /// (hari sinyal, hasil dalam persen)
 type Trade = (i32, f64);
 
-/// Mengumpulkan hasil per kelompok saham supaya seluruh riwayat tidak perlu dimuat sekaligus.
-pub struct Strategy {
+/// Aturan Scanner beserta filternya, dinilai per hari pada riwayat harga.
+pub(crate) struct Rules {
     req: ScanRequest,
     market: MarketRegime,
     meta: HashMap<String, StockMeta>,
     allowed: Option<HashSet<String>>,
-    trades: [Vec<Trade>; N],
-    /// Jumlah dan banyaknya hasil semua saham yang lolos filter, per hari.
-    days: BTreeMap<i32, [(f64, u32); N]>,
-    tickers: usize,
 }
 
-impl Strategy {
+/// Hasil menilai aturan pada satu kelompok saham. Semua vektor sejajar dengan baris `cols`.
+pub(crate) struct Evaluated {
+    /// Harga terurut per (ticker, date), untuk indikator tambahan.
+    pub df: DataFrame,
+    pub cols: Columns,
+    /// Saham lolos filter harga dan nilai transaksi hari itu.
+    pub eligible: Vec<bool>,
+    /// Aturan baru terpenuhi hari itu (kemarin belum).
+    pub fresh: Vec<bool>,
+    /// Rata-rata nilai transaksi 20 hari (NaN kalau belum ada).
+    pub avg_value: Vec<f64>,
+    /// Rentang baris per saham yang lolos filter daftar saham dan riwayatnya lebih dari `WARMUP` hari.
+    pub groups: Vec<Range<usize>>,
+}
+
+impl Rules {
     /// `market`: kondisi IHSG untuk aturan Best Buy (kosong = tanpa aturan itu).
     /// `allowed`: isi watchlist dari `universe.watchlist_id`.
     pub fn new(
@@ -53,7 +65,75 @@ impl Strategy {
                     .into(),
             ));
         }
-        Ok(Self { req, market, meta, allowed, trades: Default::default(), days: BTreeMap::new(), tickers: 0 })
+        Ok(Self { req, market, meta, allowed })
+    }
+
+    /// Seluruh riwayat satu ticker harus ada dalam satu panggilan.
+    pub fn evaluate(&self, prices: &DataFrame) -> Result<Evaluated, CoreError> {
+        let u = &self.req.universe;
+        let df = sorted(prices)?;
+        let levels = if u.signals.is_empty() { None } else { Some(levels(&df, &self.market)?) };
+        let scored = add_indicators(df.clone(), &requested_indicators(&self.req))?
+            .lazy()
+            .with_columns([matched_expr(&self.req)?.alias(HIT_COL), avg_value_expr()?])
+            .collect()?;
+        let cols = columns(&scored)?;
+        let matched: Vec<bool> = scored.column(HIT_COL)?.bool()?.iter().map(|v| v == Some(true)).collect();
+        let avg_value: Vec<f64> = scored.column(AVG_VALUE_COL)?.f64()?.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
+
+        // Filter yang berubah setiap hari dinilai dengan angka hari itu. NaN tidak pernah lolos.
+        let eligible: Vec<bool> = (0..cols.close.len())
+            .map(|t| {
+                u.min_price.is_none_or(|p| cols.close[t] >= p)
+                    && u.max_price.is_none_or(|p| cols.close[t] <= p)
+                    && u.min_avg_value_20d.is_none_or(|v| avg_value[t] >= v)
+            })
+            .collect();
+        let hit: Vec<bool> = (0..cols.close.len())
+            .map(|t| {
+                matched[t]
+                    && eligible[t]
+                    && levels.as_ref().is_none_or(|l| l[t].is_some_and(|level| u.signals.contains(&level)))
+            })
+            .collect();
+        let mut fresh = vec![false; hit.len()];
+        let mut groups = Vec::new();
+        for g in &cols.groups {
+            for t in g.start + 1..g.end {
+                fresh[t] = hit[t] && !hit[t - 1];
+            }
+            let ticker = &cols.tickers[g.start];
+            if g.len() > WARMUP + 1
+                && self.allowed.as_ref().is_none_or(|a| a.contains(ticker))
+                && in_listing(u, self.meta.get(ticker))
+            {
+                groups.push(g.clone());
+            }
+        }
+        Ok(Evaluated { df, cols, eligible, fresh, avg_value, groups })
+    }
+}
+
+/// Mengumpulkan hasil per kelompok saham supaya seluruh riwayat tidak perlu dimuat sekaligus.
+pub struct Strategy {
+    rules: Rules,
+    trades: [Vec<Trade>; N],
+    /// Jumlah dan banyaknya hasil semua saham yang lolos filter, per hari.
+    days: BTreeMap<i32, [(f64, u32); N]>,
+    tickers: usize,
+}
+
+impl Strategy {
+    /// `market`: kondisi IHSG untuk aturan Best Buy (kosong = tanpa aturan itu).
+    /// `allowed`: isi watchlist dari `universe.watchlist_id`.
+    pub fn new(
+        req: ScanRequest,
+        market: MarketRegime,
+        meta: HashMap<String, StockMeta>,
+        allowed: Option<HashSet<String>>,
+    ) -> Result<Self, CoreError> {
+        let rules = Rules::new(req, market, meta, allowed)?;
+        Ok(Self { rules, trades: Default::default(), days: BTreeMap::new(), tickers: 0 })
     }
 
     /// Menambahkan satu kelompok saham. Seluruh riwayat satu ticker harus ada dalam satu panggilan.
@@ -61,43 +141,13 @@ impl Strategy {
         if prices.height() == 0 {
             return Ok(());
         }
-        let u = &self.req.universe;
-        let df = sorted(prices)?;
-        let levels = if u.signals.is_empty() { None } else { Some(levels(&df, &self.market)?) };
-        let df = add_indicators(df, &requested_indicators(&self.req))?
-            .lazy()
-            .with_columns([matched_expr(&self.req)?.alias(HIT_COL), avg_value_expr()?])
-            .collect()?;
-        let cols = columns(&df)?;
-        let matched: Vec<bool> = df.column(HIT_COL)?.bool()?.iter().map(|v| v == Some(true)).collect();
-        let avg_value: Vec<f64> = df.column(AVG_VALUE_COL)?.f64()?.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-
-        // Filter yang berubah setiap hari dinilai dengan angka hari itu. NaN tidak pernah lolos.
-        let eligible = |t: usize| {
-            u.min_price.is_none_or(|p| cols.close[t] >= p)
-                && u.max_price.is_none_or(|p| cols.close[t] <= p)
-                && u.min_avg_value_20d.is_none_or(|v| avg_value[t] >= v)
-        };
-        let hit = |t: usize| {
-            matched[t]
-                && eligible(t)
-                && levels.as_ref().is_none_or(|l| l[t].is_some_and(|level| u.signals.contains(&level)))
-        };
-
-        for g in &cols.groups {
-            let ticker = &cols.tickers[g.start];
-            if g.len() <= WARMUP + 1
-                || self.allowed.as_ref().is_some_and(|a| !a.contains(ticker))
-                || !in_listing(u, self.meta.get(ticker))
-            {
-                continue;
-            }
+        let Evaluated { cols, eligible, fresh, groups, .. } = self.rules.evaluate(prices)?;
+        for g in &groups {
             let mut used = false;
             for t in g.start + WARMUP..g.end - 1 {
-                let Some(entry) = cols.entry_after(t).filter(|_| eligible(t)) else {
+                let Some(entry) = cols.entry_after(t).filter(|_| eligible[t]) else {
                     continue;
                 };
-                let fresh = hit(t) && !hit(t - 1);
                 for (k, h) in HORIZONS.iter().enumerate() {
                     let exit = t + *h as usize;
                     if exit >= g.end {
@@ -111,7 +161,7 @@ impl Strategy {
                     let day = &mut self.days.entry(cols.dates[t]).or_default()[k];
                     day.0 += r;
                     day.1 += 1;
-                    if fresh {
+                    if fresh[t] {
                         self.trades[k].push((cols.dates[t], r));
                     }
                 }

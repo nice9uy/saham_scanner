@@ -272,6 +272,33 @@ async fn strategy_tests_scanner_rules_on_history(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn simulation_runs_rules_with_limited_capital(pool: PgPool) {
+    let app = app_with_data(pool.clone()).await;
+    let body = |rules: serde_json::Value, capital: f64| {
+        json!({"rules": rules, "capital": capital, "max_positions": 2, "exit": {"kind": "hold", "days": 20}})
+    };
+    let run = |b: serde_json::Value| app.request(Method::POST, "/api/simulation", Some(b));
+    assert_eq!(run(body(close_gt_zero(), 1e8)).await.0, StatusCode::SERVICE_UNAVAILABLE, "30 bar terlalu pendek");
+
+    // UPUP melewati 2.230 sekali, di hari ke-231 (2024-08-19), dan dibeli keesokan harinya.
+    seed_stock(&pool, "UPUP", "Up Tbk", &rising_bars(260, 2000.0)).await;
+    let mut rule = close_gt_zero();
+    rule["conditions"][0]["right"]["source"]["constant"] = json!(2230.0);
+    let (status, bytes) = run(body(rule.clone(), 1e8)).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    let d: SimulationDto = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!((d.signals, d.trades.len()), (1, 1));
+    assert_eq!(d.trades[0].ticker, "UPUP");
+    assert_eq!(d.trades[0].entry_date, "2024-08-20", "hari ke-232");
+    assert!(d.final_equity > 1e8);
+    assert_eq!(d.curve.len(), 60, "hari ke-200 sampai 259");
+
+    let (status, bytes) = run(body(rule, 10.0)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&bytes).contains("Modal"));
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
 async fn brief_summarizes_market(pool: PgPool) {
     let app = TestApp::new(state(pool.clone(), FakeSource::default()));
     let (status, _) = app.request(Method::GET, "/api/brief", None).await;

@@ -127,15 +127,21 @@ pub fn win_rates(prices: &DataFrame, market: &MarketRegime) -> Result<HashMap<St
 /// Masuk di open hari `t + 1`, lalu keluar di penutupan pertama yang berada di bawah high tertinggi
 /// sejak masuk − 3 × ATR(22), paling lama `TRAIL_MAX_DAYS` hari. Mengembalikan (hasil %, lama pegang).
 pub(crate) fn trail_exit(high: &[f64], close: &[f64], atr: &[f64], t: usize, end: usize, entry: f64) -> (f64, usize) {
-    let last = (t + TRAIL_MAX_DAYS).min(end - 1);
+    let j = trail_exit_at(high, close, atr, t, end, entry).unwrap_or(end - 1);
+    ((close[j] / entry - 1.0) * 100.0, j - t)
+}
+
+/// Baris tempat posisi dari `trail_exit` dijual; `None` kalau riwayatnya (`..end`) habis sebelum itu.
+pub(crate) fn trail_exit_at(high: &[f64], close: &[f64], atr: &[f64], t: usize, end: usize, entry: f64) -> Option<usize> {
+    let last = t + TRAIL_MAX_DAYS;
     let mut peak = entry;
-    for j in t + 1..=last {
+    for j in t + 1..=last.min(end - 1) {
         peak = peak.max(high[j]);
         if close[j] < peak - TRAIL_ATR_MULT * atr[j] {
-            return ((close[j] / entry - 1.0) * 100.0, j - t);
+            return Some(j);
         }
     }
-    ((close[last] / entry - 1.0) * 100.0, last - t)
+    (last < end).then_some(last)
 }
 
 /// Mengumpulkan hasil per kelompok saham supaya seluruh riwayat tidak perlu dimuat sekaligus.

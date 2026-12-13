@@ -7,6 +7,7 @@ pub mod portfolio;
 pub mod scanner;
 pub mod server;
 pub mod settings;
+pub mod simulation;
 pub mod stock;
 pub mod strategy;
 pub mod watchlist;

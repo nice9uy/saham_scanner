@@ -247,5 +247,45 @@
     if (candles.length) legend(el, chart, p);
   }
 
-  window.ScannerChart = { render, destroy };
+  // Grafik garis sederhana untuk nilai rupiah dari waktu ke waktu (Simulasi Modal).
+  // json: {series: [{name, color: "brass"|"muted"|..., points: [{time: "YYYY-MM-DD", value}]}]}
+  const fmtMoney = (v) => {
+    const a = Math.abs(v);
+    const [div, unit] = a >= 1e12 ? [1e12, " T"] : a >= 1e9 ? [1e9, " M"] : a >= 1e6 ? [1e6, " jt"] : [1, ""];
+    return "Rp" + (v / div).toLocaleString("id-ID", { maximumFractionDigits: div === 1 ? 0 : 1 }) + unit;
+  };
+
+  function lines(el, json) {
+    const data = JSON.parse(json);
+    destroy(el);
+    const p = palette();
+    const chart = LWC.createChart(el, {
+      autoSize: true,
+      layout: {
+        background: { type: "solid", color: "transparent" },
+        textColor: p.muted,
+        fontFamily: "'IBM Plex Mono', ui-monospace, monospace",
+        fontSize: 11,
+      },
+      grid: { vertLines: { color: "rgba(36,48,74,0.45)" }, horzLines: { color: "rgba(36,48,74,0.45)" } },
+      rightPriceScale: { borderColor: p.line },
+      timeScale: { borderColor: p.line },
+      localization: { priceFormatter: fmtMoney },
+      crosshair: { mode: LWC.CrosshairMode.Magnet },
+    });
+    el.__chart = chart;
+    for (const s of data.series) {
+      const series = chart.addSeries(LWC.LineSeries, {
+        color: p[s.color] || s.color,
+        lineWidth: s.color === "brass" ? 2 : 1,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        title: s.name,
+      });
+      series.setData(s.points);
+    }
+    chart.timeScale().fitContent();
+  }
+
+  window.ScannerChart = { render, destroy, lines };
 })();

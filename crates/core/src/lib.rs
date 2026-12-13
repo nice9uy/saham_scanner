@@ -23,6 +23,7 @@ pub mod presets;
 pub mod quality;
 pub mod risk;
 pub mod signal;
+pub mod simulation;
 pub mod strategy;
 pub use backtest::Backtest;
 pub use signal::signals;

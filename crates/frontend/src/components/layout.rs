@@ -18,6 +18,7 @@ const LOWER: &[(&str, &str, &str)] = &[
     ("/settings", "Settings", "⚙"),
     ("/backtest", "Uji Sinyal", "∿"),
     ("/strategi", "Uji Strategi", "⚖"),
+    ("/simulasi", "Simulasi Modal", "◔"),
     ("/data", "Data", "⇅"),
 ];
 

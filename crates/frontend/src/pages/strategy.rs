@@ -86,6 +86,7 @@ pub fn StrategyTest() -> impl IntoView {
         _ => "Uji historis aturan buatan sendiri".into(),
     };
     let to_scanner = use_navigate();
+    let to_simulation = use_navigate();
     view! {
         <PageHeader eyebrow=Signal::derive(eyebrow) title="Uji Strategi">
             <button
@@ -94,6 +95,12 @@ pub fn StrategyTest() -> impl IntoView {
                 disabled=move || !state.ready(true)
                 on:click=move |_| to_scanner(&rule_url("/scanner", &state.request()), NavigateOptions::default())
             >"Pindai hari ini"</button>
+            <button
+                class="btn"
+                title="Jalankan aturan ini dengan modal dan jumlah posisi terbatas"
+                disabled=move || !state.ready(true)
+                on:click=move |_| to_simulation(&rule_url("/simulasi", &state.request()), NavigateOptions::default())
+            >"Simulasikan modal"</button>
             <SavedScans state=state />
         </PageHeader>
 

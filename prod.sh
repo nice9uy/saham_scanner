@@ -182,7 +182,14 @@ start() {
   info "Menyiapkan database (container scanner-saham-db, port $DB_PORT)"
   scripts/db.sh start
   info "Membuat image dan menjalankan container scanner-saham-app"
+  local old_image new_image
+  old_image=$(podman image inspect -f '{{.Id}}' localhost/scanner-saham:latest 2>/dev/null || true)
   podman compose up -d --build --force-recreate --no-deps app
+  # Image versi sebelumnya tidak dipakai lagi; tanpa ini setiap build menambah ±180 MB.
+  new_image=$(podman image inspect -f '{{.Id}}' localhost/scanner-saham:latest 2>/dev/null || true)
+  if [ -n "$old_image" ] && [ "$old_image" != "$new_image" ]; then
+    podman rmi "$old_image" >/dev/null 2>&1 || true
+  fi
   NOT_READY=0
   wait_health
   ensure_superuser
