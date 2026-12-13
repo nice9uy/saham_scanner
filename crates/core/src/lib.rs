@@ -18,6 +18,7 @@ pub mod backtest;
 pub mod brief;
 pub mod market;
 pub use market::MarketRegime;
+pub mod portfolio;
 pub mod presets;
 pub mod quality;
 pub mod risk;

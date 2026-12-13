@@ -54,6 +54,17 @@ pub fn rupiah(v: f64) -> String {
     format!("Rp{}", compact(v))
 }
 
+/// Rupiah lengkap, mis. `Rp1.234.567`.
+pub fn money(v: f64) -> String {
+    let sign = if v <= -0.5 { "-" } else { "" };
+    format!("{sign}Rp{}", number(v.abs(), 0))
+}
+
+/// Untung/rugi dalam rupiah, selalu dengan tanda.
+pub fn money_change(v: f64) -> String {
+    format!("{}{}", if v >= 0.5 { "+" } else { "" }, money(v))
+}
+
 /// Indikator umum: dua desimal, ringkas kalau besar.
 pub fn value(v: Option<f64>) -> String {
     match v {

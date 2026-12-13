@@ -3,6 +3,7 @@ pub mod dashboard;
 pub mod login;
 pub mod data;
 pub mod news;
+pub mod portfolio;
 pub mod scanner;
 pub mod server;
 pub mod settings;

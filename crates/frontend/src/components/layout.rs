@@ -9,6 +9,7 @@ const NAV: &[(&str, &str, &str)] = &[
     ("/", "Pasar", "◎"),
     ("/scanner", "Scanner", "⌕"),
     ("/watchlist", "Watchlist", "☆"),
+    ("/portofolio", "Portofolio", "◈"),
     ("/berita", "Berita", "▤"),
 ];
 
@@ -102,7 +103,7 @@ pub fn Shell() -> impl IntoView {
                 <crate::components::ui::DialogHost />
             </div>
             <nav
-                class="fixed inset-x-0 bottom-0 z-20 grid grid-cols-8 border-t border-line bg-panel/95 backdrop-blur lg:hidden"
+                class="fixed inset-x-0 bottom-0 z-20 flex overflow-x-auto border-t border-line bg-panel/95 backdrop-blur lg:hidden"
                 aria-label="Navigasi"
             >
                 {NAV
@@ -113,7 +114,7 @@ pub fn Shell() -> impl IntoView {
                             <A
                                 href=*href
                                 exact=true
-                                attr:class="flex flex-col items-center gap-0.5 py-2.5 text-center text-[10px] leading-tight text-muted aria-[current=page]:text-brass"
+                                attr:class="flex min-w-[4.4rem] flex-1 flex-col items-center gap-0.5 py-2.5 text-center text-[11px] text-muted whitespace-nowrap aria-[current=page]:text-brass"
                             >
                                 <span class="font-mono text-base" aria-hidden="true">{*icon}</span>
                                 {*label}

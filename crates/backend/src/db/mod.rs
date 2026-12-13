@@ -9,5 +9,6 @@ pub mod scans;
 pub mod stats;
 pub mod users;
 pub mod stocks;
+pub mod trades;
 pub mod watchlists;
 pub mod win_rates;

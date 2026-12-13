@@ -33,7 +33,7 @@ graph LR
 | `./prod.sh stop` | `podman compose down` (volume data tetap) |
 | `./prod.sh status` · `logs` | `podman compose ps` · `podman logs -f scanner-saham-app` |
 | `scripts/db.sh start\|stop\|status\|psql` | hanya service `db` (untuk dev dan test); mengganti container lama hasil `podman run` tanpa menyentuh data |
-| `DATABASE_URL=postgres://scanner:scanner@localhost:5440/scanner cargo test` | semua test (128) |
+| `DATABASE_URL=postgres://scanner:scanner@localhost:5440/scanner cargo test` | semua test (146) |
 
 Catatan: podman-compose 1.3 tidak mengisi `${VAR:-default}` yang default-nya kosong atau mengandung titik dua, jadi `prod.sh` meng-export semua variabel compose beserta default-nya. Backend juga menganggap variabel kosong sebagai tidak di-set.
 
@@ -98,6 +98,7 @@ graph TD
 | `crates/core/src/market.rs` | `MarketRegime`: IHSG di atas SMA 50 per tanggal (`strong_at` memakai hari bursa terakhir); dipakai `Annotations::compute` dan backtest untuk membatalkan Best Buy saat pasar lemah |
 | `crates/core/src/backtest.rs` | `Backtest` (`add` per kelompok saham, `finish` → `BacktestDto`): rating setiap hari historis, masuk di open besok, hasil 5/10/20 hari vs pembanding semua hari, rincian per tahun, perbandingan cara keluar setelah Best Buy (`trail_exit`). Harga masuk untuk Uji Sinyal, win rate, dan Uji Strategi selalu lewat `Columns::entry_after` (`frame.rs`), yang melewati hari tanpa transaksi atau terkunci di batas atas |
 | `crates/core/src/strategy.rs` | `Strategy` (`add` per kelompok saham, `finish` → `StrategyDto`): menguji `ScanRequest` pada setiap hari historis memakai ekspresi yang sama dengan `run_scan` (`engine::matched_expr`), pembanding = semua saham yang lolos filter di hari yang sama, dua periode + per tahun, `margin` (2 × galat baku, dikelompokkan per bulan), `verdict` |
+| `crates/core/src/portfolio.rs` + `api/portfolio.rs` + `db/trades.rs` + `migrations/0007_trades.sql` | Portofolio per pengguna (`trades.user_id`, kosong hanya saat `AUTH_ENABLED=0`): `ledger` (harga rata-rata, realisasi, unit IHSG), `trailing` (sama dengan `backtest::trail_exit`, mulai tanggal beli), `split_ratio` (dari `ref_close` yang disimpan saat mencatat dibanding harga sekarang di tanggal yang sama), `trade_plan`. DTO dan `lots_for_risk` di `crates/shared/src/portfolio.rs`. Penulisan dikunci per pengguna dengan advisory lock |
 | `crates/core/src/risk.rs` | `risk_reports` / `flag_codes` (per baris, untuk backtest): trailing stop chandelier (`TRAIL_DAYS` 22, `TRAIL_ATR_MULT` 3) + peringatan risiko (pergerakan tidak wajar, riwayat volatilitas ekstrem 60 hari, likuiditas tidak konsisten, kurang likuid, harga < Rp100, distribusi, tren turun, jenuh beli) + stop loss 2 × ATR(14) |
 | `crates/core/src/{stats,summary,frame}.rs` | `stock_stats`, `market_summary`, pembaca kolom per ticker |
 | `crates/backend/src/lib.rs` | `AppState`, `MIGRATOR`, `seed_if_empty`, `run` |
@@ -106,7 +107,7 @@ graph TD
 | `crates/backend/src/cache.rs` | `PriceCache` (DataFrame 300 bar terakhir + meta + bar terakhir + `Annotations` yang dihitung sekali per reload) |
 | `crates/backend/src/db/*.rs` | query runtime sqlx per tabel; `stocks::parse_csv`, `stocks::sync_listing` (tambah emiten baru, nonaktifkan yang hilang kalau daftar ≥ 500) |
 | `crates/backend/src/ingest/live.rs` | Update intraday jam bursa: `spawn`, `market_open`, `cooldown` (jeda 429 berlipat), `no_data_means_holiday`; semua saham via `PriceSource::fetch_today` (`/v7/finance/quote`, `BATCH` 100, IHSG di request pertama); status lewat `LiveHandle` → `IngestStatusDto.live` |
-| `crates/backend/src/ingest/{mod,yahoo,schedule,listing}.rs` | `PriceSource` (+ `listing()`, `fetch_index()`, `fetch_today()`), `IngestHandle`, `run`, `trigger`; parser chart Yahoo + `parse_quotes` (v7, sesi cookie + crumb); `next_run`; daftar emiten TradingView + pemetaan sektor |
+| `crates/backend/src/ingest/{mod,yahoo,schedule,listing}.rs` | update harian mengambil 5 hari terakhir, atau seluruh riwayat kalau harga lama berubah karena split/dividen (`history_was_adjusted`); `PriceSource` (+ `listing()`, `fetch_index()`, `fetch_today()`), `IngestHandle`, `run`, `trigger`; parser chart Yahoo + `parse_quotes` (v7, sesi cookie + crumb); `next_run`; daftar emiten TradingView + pemetaan sektor |
 | `crates/backend/src/api/*.rs` | handler REST; `chart::parse_indicators` |
 | `migrations/0001_init.sql` | tabel `stocks`, `daily_prices`, `watchlists`, `watchlist_items`, `saved_scans`, `ingest_runs` |
 | `migrations/0002_index_prices.sql` + `crates/backend/src/db/index_prices.rs` | penutupan IHSG (`^JKSE`); diisi `ingest::run`, putaran intraday, dan `ingest::prepare` saat start; `market_regime` → `CacheData::market` |
@@ -121,6 +122,7 @@ graph TD
     main --> strat["pages/strategy.rs: /strategi"]
     main --> stock["pages/stock.rs: /stock/:ticker"]
     main --> wl["pages/watchlist.rs: /watchlist"]
+    main --> porto["pages/portfolio.rs: /portofolio"]
     main --> data["pages/data.rs: /data"]
     scan & strat --> form["scanner/form.rs: ScanState, RuleForm, SavedScans"]
     form --> builder["scanner/builder.rs: ConditionRow, OperandEditor"]
@@ -128,7 +130,7 @@ graph TD
     stock --> chart["components/chart.rs: PriceChart"]
     chart -->|wasm-bindgen| chartjs["public/chart.js: ScannerChart.render"]
     chartjs --> lwc[(vendor/lightweight-charts.js)]
-    dash & scan & strat & stock & wl & data & shell --> api["api.rs (gloo-net)"]
+    dash & scan & strat & stock & wl & porto & data & shell --> api["api.rs (gloo-net)"]
     api -->|/api| backend[(backend)]
 ```
 
@@ -154,6 +156,7 @@ graph TD
 | `GET/POST /watchlists` · `DELETE /watchlists/{id}` · `POST/DELETE /watchlists/{id}/items/{ticker}` | `api/watchlists.rs` |
 | `GET /market/summary` | `api/market.rs` |
 | `GET /backtest?liquid=` | `api/backtest.rs` (`BacktestCache`, dihitung ulang saat `IngestHandle::version` berubah; data dimuat 100 ticker sekaligus lewat `over_history`) |
+| `GET /portfolio` · `POST /portfolio/trades` · `DELETE /portfolio/trades/{id}` · `GET /portfolio/plan/{ticker}` | `api/portfolio.rs` |
 | `POST /strategy` | `api/strategy.rs` (body `ScanRequest`; satu perhitungan pada satu waktu, tidak disimpan; 400 untuk filter fundamental/win rate) |
 | `POST /ingest/run` (202 / 409) · `GET /ingest/status` | `api/ingest.rs` |
 

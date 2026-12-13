@@ -201,7 +201,7 @@ fn ListView(
                                     <th scope="col" class="px-4 py-2.5 text-right font-normal" title="Batas keluar untuk posisi yang sedang dipegang: high 22 hari − 3 × ATR 22">
                                         <span class="eyebrow">"Trailing stop"</span>
                                     </th>
-                                    <th scope="col" class="px-4 py-2.5"><span class="sr-only">"Aksi"</span></th>
+                                    <th scope="col" class="px-4 py-2.5" aria-label="Aksi"></th>
                                 </tr>
                             </thead>
                             <tbody>

@@ -126,7 +126,7 @@ pub fn win_rates(prices: &DataFrame, market: &MarketRegime) -> Result<HashMap<St
 
 /// Masuk di open hari `t + 1`, lalu keluar di penutupan pertama yang berada di bawah high tertinggi
 /// sejak masuk − 3 × ATR(22), paling lama `TRAIL_MAX_DAYS` hari. Mengembalikan (hasil %, lama pegang).
-fn trail_exit(high: &[f64], close: &[f64], atr: &[f64], t: usize, end: usize, entry: f64) -> (f64, usize) {
+pub(crate) fn trail_exit(high: &[f64], close: &[f64], atr: &[f64], t: usize, end: usize, entry: f64) -> (f64, usize) {
     let last = (t + TRAIL_MAX_DAYS).min(end - 1);
     let mut peak = entry;
     for j in t + 1..=last {

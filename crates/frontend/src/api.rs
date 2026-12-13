@@ -174,6 +174,22 @@ pub async fn remove_from_watchlist(id: i64, ticker: &str) -> Res<()> {
     unit(Request::delete(&format!("/api/watchlists/{id}/items/{}", enc(ticker)))).await
 }
 
+pub async fn portfolio() -> Res<PortfolioDto> {
+    json(Request::get("/api/portfolio")).await
+}
+
+pub async fn add_trade(body: &NewTradeDto) -> Res<PortfolioDto> {
+    json_body(Request::post("/api/portfolio/trades"), body).await
+}
+
+pub async fn delete_trade(id: i64) -> Res<PortfolioDto> {
+    json(Request::delete(&format!("/api/portfolio/trades/{id}"))).await
+}
+
+pub async fn trade_plan(ticker: &str) -> Res<TradePlanDto> {
+    json(Request::get(&format!("/api/portfolio/plan/{}", enc(ticker)))).await
+}
+
 pub async fn saved_scans() -> Res<Vec<SavedScanDto>> {
     json(Request::get("/api/scans")).await
 }

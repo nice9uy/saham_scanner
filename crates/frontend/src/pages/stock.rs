@@ -109,7 +109,7 @@ pub fn Stock() -> impl IntoView {
                                 <span class="ml-3 align-middle font-sans text-base font-normal text-muted">{d.stock.name.clone()}</span>
                             </h1>
                         </div>
-                        <div class="flex items-end gap-6">
+                        <div class="flex flex-wrap items-end gap-x-6 gap-y-3">
                             {stats.clone().map(|s| view! {
                                 <div class="text-right">
                                     <p class="num font-display text-4xl font-bold">{format::price(s.close)}</p>
@@ -118,6 +118,7 @@ pub fn Stock() -> impl IntoView {
                                     </p>
                                 </div>
                             })}
+                            <a href=format!("/portofolio?ticker={}", d.stock.ticker) class="btn" title="Hitung jumlah lot dan catat pembelian">"Catat beli"</a>
                             <AddToWatchlist ticker=d.stock.ticker.clone() />
                         </div>
                     </header>

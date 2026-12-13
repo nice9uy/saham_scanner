@@ -15,6 +15,7 @@ Aplikasi web untuk memindai seluruh saham Bursa Efek Indonesia dengan analisa te
 - **Filter saham:** harga min/maks, nilai transaksi rata-rata 20 hari, sektor, atau hanya saham di watchlist tertentu.
 - **Chart interaktif** (TradingView Lightweight Charts): candlestick, volume, overlay indikator, serta panel RSI/MACD/Stochastic/ADX.
 - **Ringkasan pasar:** jumlah saham naik/turun, top gainer/loser, nilai transaksi terbesar, dan running trade di bagian atas layar.
+- **Portofolio pribadi per akun:** catat beli dan jual, hitung jumlah lot sesuai batas rugi, trailing stop sejak tanggal beli, dan perbandingan dengan IHSG (lihat [Portofolio](#portofolio)).
 - **Watchlist dan scan tersimpan.**
 - **Update data otomatis** setiap Senin–Jumat pukul 17.00 WIB, plus tombol "Update sekarang".
 
@@ -167,7 +168,7 @@ Jalankan aplikasi lewat `./prod.sh`, bukan `podman compose up` langsung. Script 
 
   Backfill penuh ±840 saham selesai dalam sekitar satu menit.
 - **Seed dan impor manual.** `data/idx_stocks.csv` (±120 saham likuid) dipakai hanya saat database masih kosong. Kalau ada emiten yang belum tercantum, unduh "Daftar Saham" dari [idx.co.id](https://www.idx.co.id/id/data-pasar/data-saham/daftar-saham/) lewat browser, simpan sebagai CSV, lalu impor di halaman **Data**. Kolom yang dikenali: `Kode`/`ticker`, `Nama Perusahaan`/`name`, `sektor`/`sector`, `Papan Pencatatan`/`board`.
-- **Sumber harga.** Yahoo Finance, kode `KODE.JK`, data harian. Setiap update mengambil ulang 5 hari terakhir supaya koreksi data ikut masuk.
+- **Sumber harga.** Yahoo Finance, kode `KODE.JK`, data harian. Setiap update mengambil ulang 5 hari terakhir supaya koreksi data ikut masuk. Kalau harga lama berubah karena split atau dividen, seluruh riwayat saham itu diambil ulang.
 - **Update intraday.** Selama jam bursa (Senin–Jumat 09:00–16:15 WIB), candle hari ini untuk **semua saham** diambil lewat endpoint quote Yahoo (`/v7/finance/quote`), **100 saham per request**. Satu putaran untuk ±840 saham hanya butuh ±9 request dan selesai dalam ±30 detik, lalu diulang paling cepat tiap `LIVE_INTERVAL_MIN` menit (default 2). Scanner, rating sinyal, peringatan risiko, dan running trade ikut memakai harga terbaru. Status update ini tampil di halaman **Data**.
   - **Bukan realtime:** harga BEI dari Yahoo adalah data tertunda (umumnya ±15 menit).
   - **Pengaman rate limit:** hanya satu request berjalan dalam satu waktu, dengan jeda `LIVE_GAP_SECS` detik. Dengan default, ±270 request per jam. Kalau Yahoo membalas 429, putaran berhenti dan update dijeda 15 menit, lalu 30, 60, sampai maksimal 120 menit kalau terulang. Endpoint ini butuh cookie dan *crumb* sesi Yahoo; aplikasi memintanya otomatis dan memperbaruinya kalau ditolak.
@@ -258,6 +259,19 @@ Batasannya:
 - Filter fundamental dan win rate tidak bisa dipakai, karena yang tersedia hanya angka terkini.
 - Mengubah-ubah aturan sampai lolos membuat hasilnya menipu. Dari banyak aturan acak, beberapa pasti tampak terbukti karena kebetulan.
 - Saham yang delisting sebelum aplikasi ini dipasang tidak ada di data.
+
+## Portofolio
+
+Halaman **Portofolio** mencatat transaksi Anda sendiri. Setiap akun hanya bisa melihat dan mengubah transaksinya sendiri, termasuk superuser. Transaksi dicatat manual; aplikasi tidak terhubung ke broker.
+
+- **Trailing stop** memakai aturan yang diuji di Uji Sinyal: high tertinggi sejak beli − 3 × ATR 22. High pada hari beli tidak dihitung. Posisi yang penutupannya di bawah batas itu tampil paling atas dengan peringatan; posisi dengan rating Sell/Best Sell atau yang pernah tembus ada di bawahnya.
+- **Hitung jumlah lot:** isi total modal dan batas rugi (default 1% modal). Jumlahnya adalah lot terbanyak yang ruginya, termasuk biaya, tidak melebihi batas itu kalau harga jatuh ke trailing stop awal. Ada peringatan kalau pembeliannya lebih dari 5% transaksi harian saham itu. Modal dan batas rugi hanya disimpan di browser.
+- **Untung/rugi** memakai harga beli rata-rata, dikurangi perkiraan biaya beli 0,15% dan jual 0,25%. Dividen tidak dihitung.
+- **Dibanding IHSG:** hasil kalau setiap pembelian dibelikan IHSG di tanggal yang sama, lalu dijual dalam porsi dan tanggal yang sama.
+- **Split dan saham bonus** disesuaikan otomatis: jumlah lot dan harga beli mengikuti harga sesudah split. Perubahan di bawah 5% dianggap koreksi data. Transaksi lama yang dicatat sesudah split harus dimasukkan dengan jumlah dan harga sesudah split; harga yang jauh dari harga hari itu ditolak.
+- Penjualan yang melebihi jumlah yang dimiliki pada tanggal itu ditolak, begitu juga menghapus pembelian yang sahamnya sudah dijual.
+
+Batas rugi bukan jaminan. Saat harga dibuka jauh di bawah stop atau terkunci di auto reject bawah, ruginya bisa lebih besar.
 
 ## Fundamental
 
@@ -363,6 +377,9 @@ Semua endpoint berada di bawah `/api` dan memakai JSON. Respons error berbentuk 
 | `GET /api/market/summary` | Ringkasan pasar |
 | `GET /api/backtest?liquid=true` | Uji historis rating sinyal |
 | `POST /api/strategy` | Uji historis aturan scan (body sama dengan `/api/scan`) |
+| `GET /api/portfolio` | Posisi, riwayat transaksi, dan untung/rugi milik akun yang login |
+| `POST /api/portfolio/trades`, `DELETE /api/portfolio/trades/{id}` | Catat atau hapus transaksi; mengembalikan portofolio terbaru |
+| `GET /api/portfolio/plan/{kode}` | Harga dan jarak trailing stop untuk menghitung jumlah lot |
 | `GET /api/brief` | Ringkasan pasar harian (halaman Berita) |
 | `GET /api/auth/status`, `POST /api/auth/login`, `POST /api/auth/logout` | Status sesi, login, logout (tanpa login) |
 | `GET /api/health` | Server sudah merespons (tanpa login) |

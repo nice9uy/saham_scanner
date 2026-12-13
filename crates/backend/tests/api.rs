@@ -560,3 +560,105 @@ async fn ingest_history_rows_can_be_deleted(pool: PgPool) {
     let ids: Vec<i64> = ingest_runs::recent(&pool, 10).await.unwrap().into_iter().map(|r| r.id).collect();
     assert_eq!(ids, [running]);
 }
+
+fn trade(ticker: &str, side: &str, on: u64, lots: i32, price: f64) -> Option<serde_json::Value> {
+    Some(json!({"ticker": ticker, "side": side, "date": day(on).to_string(), "lots": lots, "price": price}))
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn portfolio_records_trades_and_follows_splits(pool: PgPool) {
+    let app = app_with_data(pool.clone()).await;
+    let (status, p): (_, PortfolioDto) = app.json(Method::GET, "/api/portfolio", None).await;
+    assert_eq!((status, p), (StatusCode::OK, PortfolioDto::default()));
+
+    let (status, p): (_, PortfolioDto) = app.json(Method::POST, "/api/portfolio/trades", trade("aaaa", "buy", 5, 10, 105.0)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let pos = &p.positions[0];
+    assert_eq!((pos.ticker.as_str(), pos.name.as_str(), pos.shares, pos.avg_price, pos.close), ("AAAA", "Alpha Tbk", 1000.0, 105.0, 129.0));
+    let buy = p.trades[0].id;
+
+    // Penjualan melebihi yang dimiliki, dan pembelian yang sudah dipakai penjualan.
+    let (status, err): (_, ApiError) = app.json(Method::POST, "/api/portfolio/trades", trade("AAAA", "sell", 10, 11, 110.0)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(err.message.contains("melebihi"), "{}", err.message);
+    let (status, p): (_, PortfolioDto) = app.json(Method::POST, "/api/portfolio/trades", trade("AAAA", "sell", 10, 4, 110.0)).await;
+    assert_eq!((status, p.positions[0].shares), (StatusCode::CREATED, 600.0));
+    assert!(p.realized > 0.0);
+    let sell = p.trades[0].id;
+    let (status, _) = app.request(Method::DELETE, &format!("/api/portfolio/trades/{buy}"), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Split 1:2: sumber data menyesuaikan seluruh harga lama.
+    let halved = bars_from((0..30).map(|i| (100.0 + f64::from(i)) / 2.0));
+    backend::db::prices::upsert_bars(&pool, "AAAA", &halved).await.unwrap();
+    let (_, p): (_, PortfolioDto) = app.json(Method::GET, "/api/portfolio", None).await;
+    let pos = &p.positions[0];
+    assert_eq!((pos.shares, pos.avg_price, pos.close, pos.split_adjusted), (1200.0, 52.5, 64.5, true));
+
+    let (status, p): (_, PortfolioDto) = app.json(Method::DELETE, &format!("/api/portfolio/trades/{sell}"), None).await;
+    assert_eq!((status, p.positions[0].shares), (StatusCode::OK, 2000.0));
+    let (status, _) = app.request(Method::DELETE, &format!("/api/portfolio/trades/{sell}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, plan): (_, TradePlanDto) = app.json(Method::GET, "/api/portfolio/plan/bbbb", None).await;
+    assert_eq!((status, plan.ticker.as_str(), plan.name.as_str(), plan.price), (StatusCode::OK, "BBBB", "Beta Tbk", 229.0));
+    assert!(plan.stop_distance.is_some() && plan.avg_value.is_some());
+    assert_eq!(app.request(Method::GET, "/api/portfolio/plan/ZZZZ", None).await.0, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn portfolio_rejects_impossible_trades(pool: PgPool) {
+    let app = app_with_data(pool.clone()).await;
+    seed_stock(&pool, "KOSO", "Tanpa Harga Tbk", &[]).await;
+    let post = async |body| app.json::<ApiError>(Method::POST, "/api/portfolio/trades", body).await;
+    assert_eq!(post(trade("ZZZZ", "buy", 5, 1, 105.0)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(post(trade("KOSO", "buy", 5, 1, 105.0)).await.0, StatusCode::BAD_REQUEST);
+    for (lots, price) in [(0, 105.0), (-1, 105.0), (1, 0.0), (1, -5.0)] {
+        assert_eq!(post(trade("AAAA", "buy", 5, lots, price)).await.0, StatusCode::BAD_REQUEST, "{lots} {price}");
+    }
+    // Harga sebelum split dimasukkan setelah split: jauh dari rentang hari itu.
+    let (status, err) = post(trade("AAAA", "buy", 5, 1, 525.0)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(err.message.contains("104") && err.message.contains("split"), "{}", err.message);
+    let body = |date: &str| Some(json!({"ticker": "AAAA", "side": "buy", "date": date, "lots": 1, "price": 105.0}));
+    for date in ["2999-01-01", "kemarin", "1980-01-01"] {
+        assert_eq!(post(body(date)).await.0, StatusCode::BAD_REQUEST, "{date}");
+    }
+    let (_, p): (_, PortfolioDto) = app.json(Method::GET, "/api/portfolio", None).await;
+    assert!(p.trades.is_empty());
+}
+
+#[sqlx::test(migrator = "backend::MIGRATOR")]
+async fn portfolio_is_private_to_each_user(pool: PgPool) {
+    let hash = backend::auth::hash_password("rahasia-123").unwrap();
+    seed_stock(&pool, "AAAA", "Alpha Tbk", &rising_bars(30, 100.0)).await;
+    let mut config = backend::config::Config::for_tests("");
+    config.auth_enabled = true;
+    let app = TestApp::new(backend::AppState::new(pool.clone(), std::sync::Arc::new(FakeSource::default()), config));
+    let mut sessions = vec![];
+    for name in ["admin", "budi"] {
+        backend::db::users::create_with_role(&pool, name, &hash, name == "admin").await.unwrap();
+        let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = $1").bind(name).fetch_one(&pool).await.unwrap();
+        let (token, token_hash) = backend::auth::new_token();
+        backend::db::users::create_session(&pool, &token_hash, id, chrono::Utc::now() + chrono::Duration::days(1)).await.unwrap();
+        sessions.push((id, format!("sid={token}")));
+    }
+    let send = async |method: Method, uri: &str, who: usize, body: Option<serde_json::Value>| {
+        let req = Request::builder().method(method).uri(uri).header(header::COOKIE, &sessions[who].1).header(header::CONTENT_TYPE, "application/json");
+        let (status, bytes) = app.send(req.body(body.map_or_else(Body::empty, |b| Body::from(b.to_string()))).unwrap()).await;
+        (status, serde_json::from_slice::<PortfolioDto>(&bytes).ok())
+    };
+    let (status, p) = send(Method::POST, "/api/portfolio/trades", 1, trade("AAAA", "buy", 5, 10, 105.0)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = p.unwrap().trades[0].id;
+
+    // Superuser pun tidak bisa melihat atau menghapus transaksi orang lain.
+    assert_eq!(send(Method::GET, "/api/portfolio", 0, None).await.1, Some(PortfolioDto::default()));
+    assert_eq!(send(Method::DELETE, &format!("/api/portfolio/trades/{id}"), 0, None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(send(Method::GET, "/api/portfolio", 1, None).await.1.unwrap().trades.len(), 1);
+    assert_eq!(app.request(Method::GET, "/api/portfolio", None).await.0, StatusCode::UNAUTHORIZED);
+
+    // Menghapus pengguna ikut menghapus portofolionya.
+    sqlx::query("DELETE FROM users WHERE id = $1").bind(sessions[1].0).execute(&pool).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM trades").fetch_one(&pool).await.unwrap(), 0);
+}

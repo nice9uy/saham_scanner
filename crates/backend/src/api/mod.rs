@@ -4,6 +4,7 @@ mod brief;
 pub mod chart;
 mod ingest;
 mod market;
+mod portfolio;
 mod scan;
 mod scans;
 mod server;
@@ -41,6 +42,10 @@ pub fn router(state: AppState) -> Router {
         .route("/market/summary", get(market::summary))
         .route("/backtest", get(backtest::run))
         .route("/strategy", post(strategy::run))
+        .route("/portfolio", get(portfolio::get))
+        .route("/portfolio/trades", post(portfolio::create))
+        .route("/portfolio/trades/{id}", axum::routing::delete(portfolio::delete))
+        .route("/portfolio/plan/{ticker}", get(portfolio::plan))
         .route("/brief", get(brief::get))
         .route("/server", get(server::get))
         .route("/ingest/run", post(ingest::run))
